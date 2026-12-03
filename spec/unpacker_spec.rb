@@ -902,6 +902,28 @@ describe MessagePack::Unpacker do
     end
   end
 
+  it "doesn't crash when recursive unpacker throw" do
+    hash_with_indifferent_access = Class.new(Hash)
+    msgpack = MessagePack::Factory.new
+    msgpack.register_type(
+      0x01,
+      hash_with_indifferent_access,
+      packer: ->(value, packer) do
+        packer.write(value.to_h)
+      end,
+      unpacker: ->(unpacker) { throw :oops, :oops },
+      recursive: true
+    )
+    payload = msgpack.dump(hash_with_indifferent_access.new)
+
+    2.times do
+      result = catch(:oops) do
+        msgpack.load("\xd4\x01A".b)
+      end
+      expect(result).to be(:oops)
+    end
+  end
+
   if RUBY_PLATFORM != "java"
     it "doesn't leak when a recursive unpacker raises" do
       hash_with_indifferent_access = Class.new(Hash)

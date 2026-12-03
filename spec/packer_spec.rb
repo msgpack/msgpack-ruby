@@ -626,6 +626,29 @@ describe MessagePack::Packer do
     packer.full_pack
   end
 
+  it "doesn't crash when recursive packer throw" do
+    hash_with_indifferent_access = Class.new(Hash)
+    msgpack = MessagePack::Factory.new
+    msgpack.register_type(
+      0x02,
+      hash_with_indifferent_access,
+      packer: ->(value, packer) do
+        throw :oops, :oops
+      end,
+      recursive: true
+    )
+
+    packer = msgpack.packer
+
+    hash = hash_with_indifferent_access.new
+    2.times do
+      result = catch(:oops) do
+        packer.write(hash)
+      end
+      expect(result).to be(:oops)
+    end
+  end
+
   it 'does not copy freed memory when a string is freed during io.write' do
     skip if IS_JRUBY
 

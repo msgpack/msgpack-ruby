@@ -65,6 +65,7 @@ struct msgpack_unpacker_t {
 
     int reading_raw_type;
     unsigned int head_byte;
+    int raised;
 
     /* options */
     int symbol_ext_type;
