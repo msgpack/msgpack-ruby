@@ -182,9 +182,12 @@ NORETURN(static void raise_unpacker_error(msgpack_unpacker_t *uk, int r))
     case PRIMITIVE_UNEXPECTED_EXT_TYPE:
         rb_raise(eUnknownExtTypeError, "unexpected extension type");
         break;
-    case PRIMITIVE_RECURSIVE_RAISED:
-        rb_exc_raise(msgpack_unpacker_get_last_object(uk));
+    case PRIMITIVE_RECURSIVE_RAISED: {
+        int raised = uk->raised;
+        uk->raised = 0;
+        rb_jump_tag(raised);
         break;
+    }
     default:
         rb_raise(eUnpackError, "logically unknown error %d", r);
     }

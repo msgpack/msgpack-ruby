@@ -242,7 +242,8 @@ static inline int object_complete_ext(msgpack_unpacker_t* uk, int ext_type, VALU
         int raised;
         obj = protected_proc_call(proc, 1, &arg, &raised);
         if (raised) {
-            uk->last_object = rb_errinfo();
+            uk->raised = raised;
+            uk->last_object = Qnil;
             return PRIMITIVE_RECURSIVE_RAISED;
         }
         return object_complete(uk, obj);
@@ -404,7 +405,8 @@ static inline int read_raw_body_begin(msgpack_unpacker_t* uk, int raw_type)
             uk->stack.depth = barrier_depth - 1;
 
             if (raised) {
-                uk->last_object = rb_errinfo();
+                uk->raised = raised;
+                uk->last_object = Qnil;
                 return PRIMITIVE_RECURSIVE_RAISED;
             }
 
