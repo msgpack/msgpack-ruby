@@ -231,10 +231,15 @@ public class Packer extends RubyObject {
 
   @JRubyMethod(name = "full_pack")
   public IRubyObject fullPack(ThreadContext ctx) {
+    IRubyObject result;
     if (buffer.hasIo()) {
-      return null;
+      buffer.flush(ctx);
+      result = ctx.runtime.getNil();
+    } else {
+      result = toS(ctx);
     }
-    return toS(ctx);
+    buffer.clear(ctx);
+    return result;
   }
 
   @JRubyMethod(name = "to_s", alias = { "to_str" })
