@@ -1,3 +1,7 @@
+* Fix the Java version of the unpacker to cap array preallocation at 32767
+  elements, like the C extension does, so nested array headers can't force
+  multi-GB allocations. Reported by zx (Jace) (@manus-use).
+  [GHSA-9jqc-mfr7-47f3]
 * Fix the Java version of the unpacker to raise `MessagePack::StackError` past
   128 levels of nesting instead of overflowing the JVM stack.
   [GHSA-vqmj-5m9p-qq9h].

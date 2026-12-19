@@ -89,4 +89,12 @@ describe MessagePack do
       p MessagePack.unpack([0xdf, 0x80, 0x00, 0x00, 0x01, 0xa1, 0x61, 0x1].pack('C*'))
     }.to raise_error(eof_error)
   end
+
+  it "bounds preallocation of nested array 32 headers" do
+    padding = 64 * 1024 * 1024
+    payload = ([0xdd, 0x7f, 0xff, 0xff, 0xff].pack('C*') * 120) + [0xc6, padding].pack('CN') + ("\x00" * padding)
+    expect {
+      MessagePack.unpack(payload)
+    }.to raise_error(eof_error)
+  end
 end
