@@ -264,6 +264,32 @@ describe MessagePack::Unpacker do
     }.should raise_error(MessagePack::MalformedFormatError)
   end
 
+  it 'read raises StackError on deeply nested arrays' do
+    unpacker.feed("\x91".b * 20_000 + "\xc0".b)
+    lambda {
+      unpacker.read
+    }.should raise_error(MessagePack::StackError)
+  end
+
+  it 'read raises StackError on deeply nested maps' do
+    unpacker.feed("\x81\xa1a".b * 20_000 + "\xc0".b)
+    lambda {
+      unpacker.read
+    }.should raise_error(MessagePack::StackError)
+  end
+
+  it 'read accepts up to 128 levels of nesting' do
+    unpacker.feed("\x91".b * 128 + "\xc0".b)
+    obj = unpacker.read
+    127.times { obj = obj.first }
+    obj.should == [nil]
+
+    unpacker.feed("\x91".b * 129 + "\xc0".b)
+    lambda {
+      unpacker.read
+    }.should raise_error(MessagePack::StackError)
+  end
+
   it "gc mark" do
     raw = sample_object.to_msgpack.to_s * 4
 

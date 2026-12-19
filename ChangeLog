@@ -1,3 +1,6 @@
+* Fix the Java version of the unpacker to raise `MessagePack::StackError` past
+  128 levels of nesting instead of overflowing the JVM stack.
+  [GHSA-vqmj-5m9p-qq9h].
 * Handle recursive unpacker procs throwing (or early return, etc).
 * Fix the Java version of `Packer#full_pack` to reset the buffer, like the C
   extension does. Reported by Lukasz Mikula of Monethic (@0xluk3).

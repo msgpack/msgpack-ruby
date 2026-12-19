@@ -26,6 +26,9 @@ import static org.msgpack.jruby.Types.*;
 
 
 public class Decoder implements Iterator<IRubyObject> {
+  // Mirrors MSGPACK_UNPACKER_STACK_CAPACITY in the C extension.
+  private static final int MAX_DEPTH = 128;
+
   private final Ruby runtime;
   private final Encoding binaryEncoding;
   private final Encoding utf8Encoding;
@@ -41,6 +44,7 @@ public class Decoder implements Iterator<IRubyObject> {
   private boolean symbolizeKeys;
   private boolean freeze;
   private boolean allowUnknownExt;
+  private int depth;
 
   public Decoder(Ruby runtime) {
     this(runtime, null, new byte[] {}, 0, 0, false, false, false);
@@ -136,7 +140,23 @@ public class Decoder implements Iterator<IRubyObject> {
     return string;
   }
 
+  private void enterContainer() {
+    if (depth >= MAX_DEPTH) {
+      throw runtime.newRaiseException(stackErrorClass, "stack level too deep");
+    }
+    depth++;
+  }
+
   private IRubyObject consumeArray(int size) {
+    enterContainer();
+    try {
+      return consumeArrayBody(size);
+    } finally {
+      depth--;
+    }
+  }
+
+  private IRubyObject consumeArrayBody(int size) {
     int preallocatedSize = size;
     if (preallocatedSize > buffer.remaining()) {
       preallocatedSize = buffer.remaining();
@@ -149,6 +169,15 @@ public class Decoder implements Iterator<IRubyObject> {
   }
 
   private IRubyObject consumeHash(int size) {
+    enterContainer();
+    try {
+      return consumeHashBody(size);
+    } finally {
+      depth--;
+    }
+  }
+
+  private IRubyObject consumeHashBody(int size) {
     RubyHash hash = RubyHash.newHash(runtime);
     for (int i = 0; i < size; i++) {
       IRubyObject key = next();
@@ -172,7 +201,12 @@ public class Decoder implements Iterator<IRubyObject> {
       if (entry != null) {
         IRubyObject proc = entry.getUnpackerProc();
         if (entry.isRecursive()) {
-          return proc.callMethod(runtime.getCurrentContext(), "call", unpacker);
+          enterContainer();
+          try {
+            return proc.callMethod(runtime.getCurrentContext(), "call", unpacker);
+          } finally {
+            depth--;
+          }
         } else {
           ByteList byteList = new ByteList(readBytes(size), runtime.getEncodingService().getAscii8bitEncoding());
           return proc.callMethod(runtime.getCurrentContext(), "call", runtime.newString(byteList));
