@@ -202,6 +202,25 @@ describe MessagePack::Packer do
     io.string.should == "\xc0"
   end
 
+  it 'full_pack resets the buffer' do
+    packer = MessagePack::Packer.new
+    packer.write({ 'secret' => 'earlier' })
+    expect(packer.full_pack).to eq MessagePack.pack({ 'secret' => 'earlier' })
+    expect(packer.size).to eq 0
+
+    packer.write({ 'public' => 'later' })
+    expect(packer.full_pack).to eq MessagePack.pack({ 'public' => 'later' })
+  end
+
+  it 'full_pack flushes and returns nil with an IO' do
+    io = StringIO.new
+    packer = MessagePack::Packer.new(io)
+    packer.write(1)
+    expect(packer.full_pack).to eq nil
+    expect(packer.size).to eq 0
+    expect(io.string).to eq MessagePack.pack(1)
+  end
+
   it 'to_msgpack returns String' do
     nil.to_msgpack.class.should == String
     true.to_msgpack.class.should == String
