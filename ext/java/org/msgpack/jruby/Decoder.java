@@ -28,6 +28,8 @@ import static org.msgpack.jruby.Types.*;
 public class Decoder implements Iterator<IRubyObject> {
   // Mirrors MSGPACK_UNPACKER_STACK_CAPACITY in the C extension.
   private static final int MAX_DEPTH = 128;
+  // Mirrors INITIAL_BUFFER_CAPACITY_MAX in the C extension.
+  private static final int MAX_PREALLOCATED_SIZE = Short.MAX_VALUE;
 
   private final Ruby runtime;
   private final Encoding binaryEncoding;
@@ -157,10 +159,8 @@ public class Decoder implements Iterator<IRubyObject> {
   }
 
   private IRubyObject consumeArrayBody(int size) {
-    int preallocatedSize = size;
-    if (preallocatedSize > buffer.remaining()) {
-      preallocatedSize = buffer.remaining();
-    }
+    // Nested arrays each preallocate at once, so remaining() alone doesn't bound the total.
+    int preallocatedSize = Math.min(size, Math.min(buffer.remaining(), MAX_PREALLOCATED_SIZE));
     RubyArray array = runtime.newArray(preallocatedSize);
     for (int i = 0; i < size; i++) {
       array.push(next());
