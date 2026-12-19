@@ -1,3 +1,5 @@
+2026-12-19 1.8.8
+
 * Fix the Java version of the unpacker to cap array preallocation at 32767
   elements, like the C extension does, so nested array headers can't force
   multi-GB allocations. Reported by zx (Jace) (@manus-use).
