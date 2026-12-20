@@ -917,4 +917,30 @@ describe MessagePack::Factory do
       threads.each(&:join)
     end
   end
+
+  describe 'allocated without initialize' do
+    it 'supports dup, freeze.dup, and pool' do
+      duped = described_class.allocate.dup
+      expect(duped.registered_types).to eq([])
+
+      frozen_duped = described_class.allocate.freeze.dup
+      expect(frozen_duped.registered_types).to eq([])
+
+      pool = described_class.allocate.pool
+      expect(pool.load(pool.dump(1))).to eq(1)
+    end
+
+    it 'allows register_type for custom classes and Symbol' do
+      custom = Struct.new(:value)
+      factory = described_class.allocate
+      factory.register_type(0x01, custom, packer: ->(obj) { obj.value }, unpacker: ->(data) { custom.new(data) })
+
+      expect(factory.load(factory.dump(custom.new("ok")))).to eq(custom.new("ok"))
+
+      sym_factory = described_class.allocate
+      sym_factory.register_type(0x02, Symbol, packer: :to_msgpack_ext, unpacker: :from_msgpack_ext)
+
+      expect(sym_factory.load(sym_factory.dump(:hi))).to eq(:hi)
+    end
+  end
 end

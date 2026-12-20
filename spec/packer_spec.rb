@@ -695,4 +695,35 @@ describe MessagePack::Packer do
     expect(body.bytesize).to eq(size)
     expect(body.b.count("Z".b)).to eq(0)  # must not surface the reused heap region
   end
+
+  describe 'allocated without initialize' do
+    it 'raises NoMethodError instead of crashing when writing an unknown object' do
+      expect { described_class.allocate.write(Object.new) }.to raise_error(NoMethodError)
+      expect { described_class.allocate.freeze.write(Object.new) }.to raise_error(NoMethodError)
+    end
+
+    it 'writes core type subclasses and custom to_msgpack objects' do
+      str_sub = Class.new(String)
+      ary_sub = Class.new(Array)
+      hash_sub = Class.new(Hash)
+      custom = Class.new do
+        def to_msgpack(pk)
+          pk.write(1)
+        end
+      end
+
+      expect(described_class.allocate.write(str_sub.new("a")).to_str).to eq(MessagePack.pack("a"))
+      expect(described_class.allocate.write(ary_sub.new([1])).to_str).to eq(MessagePack.pack([1]))
+      expect(described_class.allocate.write(hash_sub.new).to_str).to eq(MessagePack.pack({}))
+      expect(described_class.allocate.write(custom.new).to_str).to eq(MessagePack.pack(1))
+    end
+
+    it 'allows register_type and writes registered objects' do
+      custom = Struct.new(:value)
+      packer = described_class.allocate
+      packer.register_type(0x01, custom) { |obj| obj.value }
+
+      expect(packer.write(custom.new("ok")).to_str).to eq("\xD5\x01ok".b)
+    end
+  end
 end
