@@ -31,8 +31,6 @@ struct msgpack_packer_ext_registry_t {
     VALUE cache; // lookup cache for ext types inherited from a super class
 };
 
-void msgpack_packer_ext_registry_init(VALUE owner, msgpack_packer_ext_registry_t* pkrg);
-
 static inline void msgpack_packer_ext_registry_destroy(msgpack_packer_ext_registry_t* pkrg)
 { }
 
@@ -89,7 +87,7 @@ static inline VALUE msgpack_packer_ext_registry_lookup(msgpack_packer_ext_regist
 {
     VALUE type;
 
-    if (pkrg->hash == Qnil) { // No extensions registered
+    if (!RTEST(pkrg->hash)) { // No extensions registered
         return Qnil;
     }
 
