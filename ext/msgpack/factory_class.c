@@ -91,7 +91,9 @@ static inline msgpack_factory_t *Factory_get(VALUE object)
 static VALUE Factory_alloc(VALUE klass)
 {
     msgpack_factory_t *fc;
-    return TypedData_Make_Struct(klass, msgpack_factory_t, &factory_data_type, fc);
+    VALUE self = TypedData_Make_Struct(klass, msgpack_factory_t, &factory_data_type, fc);
+    msgpack_packer_ext_registry_init(self, &fc->pkrg);
+    return self;
 }
 
 static VALUE Factory_initialize(int argc, VALUE* argv, VALUE self)

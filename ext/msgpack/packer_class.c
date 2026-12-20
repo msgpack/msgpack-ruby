@@ -75,6 +75,7 @@ VALUE MessagePack_Packer_alloc(VALUE klass)
     VALUE self = TypedData_Make_Struct(klass, msgpack_packer_t, &packer_data_type, pk);
     msgpack_packer_init(pk);
     msgpack_packer_set_to_msgpack_method(pk, s_to_msgpack, self);
+    msgpack_packer_ext_registry_init(self, &pk->ext_registry);
     return self;
 }
 
