@@ -45,7 +45,9 @@ public class Packer extends RubyObject {
 
   static class PackerAllocator implements ObjectAllocator {
     public IRubyObject allocate(Ruby runtime, RubyClass type) {
-      return new Packer(runtime, type, null, false, false);
+      Packer packer = new Packer(runtime, type, null, false, false);
+      packer.initialize(runtime.getCurrentContext(), IRubyObject.NULL_ARRAY);
+      return packer;
     }
   }
 
