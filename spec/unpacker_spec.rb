@@ -257,6 +257,18 @@ describe MessagePack::Unpacker do
     }.should_not raise_error
   end
 
+  it 'read resumes after EOFError once more data is fed' do
+    objects = []
+    [1, { "a" => [2, "b" * 40] }, 3].to_msgpack.each_char do |byte|
+      unpacker.feed(byte)
+      begin
+        objects << unpacker.read
+      rescue EOFError
+      end
+    end
+    objects.should == [[1, { "a" => [2, "b" * 40] }, 3]]
+  end
+
   it 'read raises invalid byte error' do
     unpacker.feed("\xc1")
     lambda {
