@@ -590,6 +590,32 @@ describe Buffer do
     expect(ObjectSpace.memsize_of(buffer)).to be == empty_size
   end
 
+  it "doesn't keep bytes already read when it is never fully drained" do
+    skip "JRuby doesn't support ObjectSpace.memsize_of" if IS_JRUBY
+
+    buffer = Buffer.new
+    buffer.write("a" * 5000)
+    data = "b" * 32_768
+    out = +""
+
+    64.times do
+      buffer.write(data)
+      buffer.read(data.bytesize, out)
+    end
+    buffer.size.should == 5000
+    expect(ObjectSpace.memsize_of(buffer)).to be < 256 * 1024
+  end
+
+  it "keeps unread and newly written bytes when moving them to the front of the chunk" do
+    buffer = Buffer.new
+    buffer.write("a" * 5000)
+    buffer.read(4999)
+    buffer.write("b" * 4000)
+    buffer.read(4000)
+    buffer.write("c" * 1000)
+    buffer.to_a.should == ["b" + "c" * 1000]
+  end
+
   it "doesn't allow #dup or #clone" do
     expect(subject).to_not respond_to :dup
     expect(subject).to_not respond_to :clone
