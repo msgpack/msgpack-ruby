@@ -599,6 +599,14 @@ describe MessagePack::Packer do
       MessagePack::ExtensionValue.new(-1, "a"*65538).to_msgpack.should ==
         [0xc9, 65538, -1].pack('CNC') + "a"*65538
     end
+
+    it "rejects a payload too long for the ext 32 format" do
+      skip "a String can't be that long" if IS_JRUBY || IS_TRUFFLERUBY || [0].pack("l!").bytesize < 8
+
+      payload = "\0" * 0x1_0000_0000
+      expect { packer.write_ext(1, payload) }.to raise_error(ArgumentError, /too long to pack/)
+      expect(packer.to_s).to eq("")
+    end
   end
 
   it "doesn't allow #dup or #clone" do
