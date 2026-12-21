@@ -55,6 +55,21 @@ describe Unpacker do
     unpacker.read.should == 4
   end
 
+  it 'read starts over after an error other than EOFError' do
+    unpacker.feed("\x91".b * 128)
+    lambda {
+      unpacker.read
+    }.should raise_error(EOFError)
+
+    unpacker.feed("\x91".b)
+    lambda {
+      unpacker.read
+    }.should raise_error(MessagePack::StackError)
+
+    unpacker.feed("\x05".b)
+    unpacker.read.should == 5
+  end
+
   it 'skip_nil raises EOFError' do
     lambda {
       unpacker.skip_nil
