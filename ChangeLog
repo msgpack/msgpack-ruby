@@ -1,3 +1,21 @@
+* Harden the unpacker against crafted input: limit the memory preallocated for
+  nested containers, bound how much `Buffer#skip` reads from an IO at once, and
+  fix quadratic time when an `Unpacker` is fed many small chunks.
+* Fix several memory issues: `Buffer` held on to every byte it had read until it
+  was fully drained, long map keys stayed in memory with `key_cache: true`,
+  buffers broke after a failed memory allocation, and a long string could be
+  freed by GC before it was copied to the buffer.
+* Fix quadratic time when packing recursive extension types.
+* Fix crashes and inconsistent state when a `Packer`, `Unpacker` or `Factory` is
+  created with `allocate` or initialized twice, and a crash on empty map keys
+  with the key cache on Ruby 3.0.
+* Fix correctness issues: unpacked strings with invalid UTF-8 were reported as
+  valid, `Unpacker#read` split a message in two after an `EOFError`, and ext
+  payloads or transcoded strings over 4 GiB were packed corrupted.
+* `Packer#write_bin` now writes the bytes of the string as they are, instead of
+  transcoding them to binary (which raised for non-ASCII strings), and the
+  `Packer` header methods raise `RangeError` for a negative or oversized size.
+
 2026-12-19 1.8.8
 
 * Fix the Java version of the unpacker to cap array preallocation at 32767
