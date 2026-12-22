@@ -80,6 +80,8 @@ module MessagePack
     # left in the internal buffer.
     #
     # If there're not enough data to deserialize one object, this method raises EOFError.
+    # Feed more data and call the same method again to resume, or call _reset_ to discard
+    # the incomplete object.
     # If data format is invalid, this method raises MessagePack::MalformedFormatError.
     # If the object nests too deeply, this method raises MessagePack::StackError.
     #

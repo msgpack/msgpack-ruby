@@ -165,7 +165,10 @@ static VALUE Unpacker_allow_unknown_ext_p(VALUE self)
 
 NORETURN(static void raise_unpacker_error(msgpack_unpacker_t *uk, int r))
 {
-    msgpack_unpacker_stack_rewind(uk);
+    if(r != PRIMITIVE_EOF) {
+        // We keep the stack on EOF as the parsing may be resumed.
+        msgpack_unpacker_stack_rewind(uk);
+    }
     switch(r) {
     case PRIMITIVE_EOF:
         rb_raise(rb_eEOFError, "end of buffer reached");
