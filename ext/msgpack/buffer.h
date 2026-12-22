@@ -87,6 +87,7 @@ struct msgpack_buffer_t {
 
     msgpack_buffer_chunk_t tail;
     msgpack_buffer_chunk_t* head;
+    msgpack_buffer_chunk_t* before_tail;  /* valid only if head != &tail */
     msgpack_buffer_chunk_t* free_list;
 
     char* rmem_last;
@@ -266,9 +267,12 @@ static inline size_t msgpack_buffer_append_string(msgpack_buffer_t* b, VALUE str
 static inline size_t msgpack_buffer_append_string_reference(msgpack_buffer_t* b, VALUE string)
 {
     size_t length = RSTRING_LEN(string);
-    if (length > 0) {
-        _msgpack_buffer_append_long_string(b, string);
+    /* Strings this short are never read back by reference, so a chunk per
+     * piece would only cost memory and make chunk lists grow. */
+    if (length < MSGPACK_BUFFER_STRING_READ_REFERENCE_MINIMUM) {
+        return msgpack_buffer_append_string(b, string);
     }
+    _msgpack_buffer_append_long_string(b, string);
     return length;
 }
 
@@ -292,7 +296,13 @@ static inline size_t msgpack_buffer_top_readable_size(const msgpack_buffer_t* b)
     return b->head->last - b->read_buffer;
 }
 
-size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b);
+/* stops walking the chunks once it has found `enough` bytes */
+size_t msgpack_buffer_readable_size_until(const msgpack_buffer_t* b, size_t enough);
+
+static inline size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b)
+{
+    return msgpack_buffer_readable_size_until(b, SIZE_MAX);
+}
 
 bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b);
 
@@ -343,7 +353,7 @@ size_t msgpack_buffer_read_nonblock(msgpack_buffer_t* b, char* buffer, size_t le
 static inline bool msgpack_buffer_ensure_readable(msgpack_buffer_t* b, size_t require)
 {
     if(msgpack_buffer_top_readable_size(b) < require) {
-        size_t sz = msgpack_buffer_all_readable_size(b);
+        size_t sz = msgpack_buffer_readable_size_until(b, require);
         if(sz < require) {
             if(b->io == Qnil) {
                 return false;
