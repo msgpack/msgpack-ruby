@@ -361,6 +361,7 @@ void _msgpack_buffer_append_long_string(msgpack_buffer_t* b, VALUE string)
             rb_funcall(b->io, b->io_write_all_method, 1, string);
         } else {
             msgpack_buffer_append(b, RSTRING_PTR(string), RSTRING_LEN(string));
+            RB_GC_GUARD(string);
         }
     } else {
        _msgpack_buffer_append_reference(b, string);
