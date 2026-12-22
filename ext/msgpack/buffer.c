@@ -125,8 +125,10 @@ void msgpack_buffer_mark(void *ptr)
     rb_gc_mark(b->io_buffer);
 }
 
-bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b)
+static bool _msgpack_buffer_shift_one_chunk(msgpack_buffer_t* b)
 {
+    b->removed_chunks++;
+
     if(b->rmem_owner == &b->head->mem) {
         /* the chunk that owns the rmem page is going away and takes the page
          * with it. don't carve the remaining space out of a page that is
@@ -160,10 +162,75 @@ bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b)
     return true;
 }
 
+bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b)
+{
+    while(_msgpack_buffer_shift_one_chunk(b)) {
+        /* skip the chunks emptied by msgpack_buffer_rollback */
+        if(b->head->first != b->head->last) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void msgpack_buffer_clear(msgpack_buffer_t* b)
 {
     while(_msgpack_buffer_shift_chunk(b)) {
         ;
+    }
+}
+
+static void _msgpack_buffer_chunk_empty(msgpack_buffer_chunk_t* c)
+{
+    if(c->rmem && c->mapped_string == NO_MAPPED_STRING) {
+        /* keep the page because an earlier chunk may use it too */
+        c->last = c->first;
+    } else {
+        _msgpack_buffer_chunk_destroy(c);
+        c->mapped_string = NO_MAPPED_STRING;
+    }
+}
+
+void msgpack_buffer_rollback(msgpack_buffer_t* b, msgpack_buffer_position_t position)
+{
+    if(b->removed_chunks != position.removed_chunks) {
+        return;
+    }
+
+    size_t chunks_to_skip = 0;
+    for(msgpack_buffer_chunk_t* c = b->head; c != &b->tail; c = c->next) {
+        chunks_to_skip++;
+    }
+    chunks_to_skip -= b->added_chunks - position.added_chunks;
+
+    msgpack_buffer_chunk_t* c = b->head;
+    for(; chunks_to_skip > 0; chunks_to_skip--) {
+        c = c->next;
+    }
+
+    char* start = (c == b->head) ? b->read_buffer : c->first;
+    if((size_t)(c->last - start) < position.tail_filled) {
+        return;
+    }
+
+    if(c == b->head && position.tail_filled == 0) {
+        msgpack_buffer_clear(b);
+        b->added_chunks = position.added_chunks;
+        b->removed_chunks = position.removed_chunks;
+        return;
+    }
+
+    if(position.tail_filled == 0) {
+        _msgpack_buffer_chunk_empty(c);
+    } else {
+        c->last = start + position.tail_filled;
+    }
+    while(c != &b->tail) {
+        c = c->next;
+        _msgpack_buffer_chunk_empty(c);
+    }
+    if(b->tail.first == NULL) {
+        b->tail_buffer_end = NULL;
     }
 }
 
@@ -270,6 +337,7 @@ static inline msgpack_buffer_chunk_t* _msgpack_buffer_alloc_new_chunk(msgpack_bu
         chunk = xmalloc(sizeof(msgpack_buffer_chunk_t));
     }
     memset(chunk, 0, sizeof(msgpack_buffer_chunk_t));
+    b->added_chunks++;
     return chunk;
 }
 

@@ -221,6 +221,75 @@ describe MessagePack::Packer do
     expect(io.string).to eq MessagePack.pack(1)
   end
 
+  describe 'when a value inside a container cannot be packed' do
+    let(:too_big) { 1 << 64 }
+
+    it 'drops the unfinished array' do
+      packer.write("before")
+      expect { packer.write([1, [2, too_big]]) }.to raise_error(RangeError)
+      expect { packer.write_array([1, too_big]) }.to raise_error(RangeError)
+      packer.write("after")
+
+      packer.to_s.should == "before".to_msgpack + "after".to_msgpack
+    end
+
+    it 'drops the unfinished hash' do
+      packer.write("before")
+      expect { packer.write({ "a" => 1, "b" => { "c" => too_big } }) }.to raise_error(RangeError)
+      expect { packer.write_hash({ "a" => too_big }) }.to raise_error(RangeError)
+      packer.write("after")
+
+      packer.to_s.should == "before".to_msgpack + "after".to_msgpack
+    end
+
+    it 'drops long strings of the unfinished array' do
+      long = "a" * 600_000
+      packer.write(long)
+      expect { packer.write([long, "b" * 5_000, long, too_big]) }.to raise_error(RangeError)
+      packer.write("after")
+
+      packer.to_s.should == long.to_msgpack + "after".to_msgpack
+      packer.buffer.read.should == long.to_msgpack + "after".to_msgpack
+    end
+
+    it 'keeps a header written by the caller' do
+      packer.write_array_header(2)
+      expect { packer.write([1, too_big]) }.to raise_error(RangeError)
+      packer.write(1).write(2)
+
+      packer.to_s.should == [1, 2].to_msgpack
+    end
+
+    it 'keeps the outer value when to_msgpack rescues the error' do
+      value = Object.new
+      def value.to_msgpack(packer)
+        packer.write_array_header(2)
+        packer.write(1)
+        begin
+          packer.write([2, 1 << 64])
+        rescue RangeError
+          packer.write("skipped")
+        end
+      end
+      packer.write(value)
+
+      packer.to_s.should == [1, "skipped"].to_msgpack
+    end
+
+    it 'drops what a failing to_msgpack wrote' do
+      value = Object.new
+      def value.to_msgpack(packer)
+        packer.write_array_header(2)
+        packer.write(1)
+        raise ArgumentError
+      end
+      expect { packer.write(value) }.to raise_error(ArgumentError)
+      packer.write("after")
+
+      packer.to_s.should == "after".to_msgpack
+    end
+  end
+
   it 'to_msgpack returns String' do
     nil.to_msgpack.class.should == String
     true.to_msgpack.class.should == String

@@ -136,10 +136,44 @@ static VALUE Packer_buffer(VALUE self)
     return pk->buffer_ref;
 }
 
+typedef struct packer_write_args_t packer_write_args_t;
+struct packer_write_args_t {
+    msgpack_packer_t* pk;
+    void (*write)(msgpack_packer_t* pk, VALUE v);
+    VALUE v;
+};
+
+static VALUE packer_write_body(VALUE value)
+{
+    packer_write_args_t* args = (packer_write_args_t*)value;
+    args->write(args->pk, args->v);
+    return Qnil;
+}
+
+/* The header of a container is written before its elements, so an exception
+ * would leave a container that takes in whatever is written next. */
+static void packer_write_or_rollback(msgpack_packer_t* pk, void (*write)(msgpack_packer_t* pk, VALUE v), VALUE v)
+{
+    msgpack_buffer_position_t position = msgpack_buffer_end_position(PACKER_BUFFER_(pk));
+    packer_write_args_t args = { pk, write, v };
+    int state = 0;
+
+    rb_protect(packer_write_body, (VALUE)&args, &state);
+    if(state) {
+        msgpack_buffer_rollback(PACKER_BUFFER_(pk), position);
+        rb_jump_tag(state);
+    }
+}
+
 static VALUE Packer_write(VALUE self, VALUE v)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_value(pk, v);
+
+    if(RB_SPECIAL_CONST_P(v) || RB_TYPE_P(v, T_STRING) || RB_TYPE_P(v, T_SYMBOL) || RB_TYPE_P(v, T_FLOAT) || RB_TYPE_P(v, T_BIGNUM)) {
+        msgpack_packer_write_value(pk, v);
+    } else {
+        packer_write_or_rollback(pk, msgpack_packer_write_value, v);
+    }
     return self;
 }
 
@@ -195,7 +229,7 @@ static VALUE Packer_write_array(VALUE self, VALUE obj)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_ARRAY);
-    msgpack_packer_write_array_value(pk, obj);
+    packer_write_or_rollback(pk, msgpack_packer_write_array_value, obj);
     return self;
 }
 
@@ -203,7 +237,7 @@ static VALUE Packer_write_hash(VALUE self, VALUE obj)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_HASH);
-    msgpack_packer_write_hash_value(pk, obj);
+    packer_write_or_rollback(pk, msgpack_packer_write_hash_value, obj);
     return self;
 }
 
