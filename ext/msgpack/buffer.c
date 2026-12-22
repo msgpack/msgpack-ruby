@@ -149,6 +149,8 @@ bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b)
         b->rmem_end = NULL;
         b->rmem_last = NULL;
         b->rmem_owner = NULL;
+        b->tail.mapped_string = NO_MAPPED_STRING;
+        b->has_mapped_string = false;
         return false;
     }
 
@@ -336,6 +338,7 @@ static inline void _msgpack_buffer_append_reference(msgpack_buffer_t* b, VALUE s
     b->tail.last = (char*) data + length;
     b->tail.mapped_string = mapped_string;
     b->tail.mem = NULL;
+    b->has_mapped_string = true;
 
     /* msgpack_buffer_writable_size should return 0 for mapped chunk */
     b->tail_buffer_end = b->tail.last;

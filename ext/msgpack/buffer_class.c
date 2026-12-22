@@ -37,22 +37,26 @@ static VALUE sym_io_buffer_size;
 
 typedef struct msgpack_held_buffer_t msgpack_held_buffer_t;
 struct msgpack_held_buffer_t {
-    size_t size;
-    VALUE mapped_strings[];
+    const msgpack_buffer_chunk_t* head;  /* NULL after MessagePack_Buffer_release */
+    const msgpack_buffer_chunk_t* tail;  /* only compared, the packer reuses this chunk */
+    VALUE tail_mapped_string;
 };
 
 static void HeldBuffer_mark(void *data)
 {
     msgpack_held_buffer_t* held_buffer = (msgpack_held_buffer_t*)data;
-    for (size_t index = 0; index < held_buffer->size; index++) {
-        rb_gc_mark(held_buffer->mapped_strings[index]);
+    if (held_buffer->head == NULL) {
+        return;
     }
+    for (const msgpack_buffer_chunk_t* c = held_buffer->head; c != held_buffer->tail; c = c->next) {
+        rb_gc_mark(c->mapped_string);
+    }
+    rb_gc_mark(held_buffer->tail_mapped_string);
 }
 
 static size_t HeldBuffer_memsize(const void *data)
 {
-    const msgpack_held_buffer_t* held_buffer = (msgpack_held_buffer_t*)data;
-    return sizeof(size_t) + sizeof(VALUE) * held_buffer->size;
+    return sizeof(msgpack_held_buffer_t);
 }
 
 static const rb_data_type_t held_buffer_data_type = {
@@ -65,41 +69,29 @@ static const rb_data_type_t held_buffer_data_type = {
     .flags = RUBY_TYPED_FREE_IMMEDIATELY
 };
 
-VALUE MessagePack_Buffer_hold(msgpack_buffer_t* buffer)
+VALUE MessagePack_Buffer_hold(const msgpack_buffer_t* buffer)
 {
-    size_t mapped_strings_count = 0;
-    msgpack_buffer_chunk_t* c = buffer->head;
-    while (c != &buffer->tail) {
-        if (c->mapped_string != NO_MAPPED_STRING) {
-            mapped_strings_count++;
-        }
-        c = c->next;
-    }
-    if (c->mapped_string != NO_MAPPED_STRING) {
-        mapped_strings_count++;
-    }
-
-    if (mapped_strings_count == 0) {
+    if (!buffer->has_mapped_string) {
         return Qnil;
     }
 
-    msgpack_held_buffer_t* held_buffer = xmalloc(sizeof(msgpack_held_buffer_t) + mapped_strings_count * sizeof(VALUE));
+    msgpack_held_buffer_t* held_buffer;
+    VALUE held_buffer_value = TypedData_Make_Struct(cMessagePack_HeldBuffer, msgpack_held_buffer_t, &held_buffer_data_type, held_buffer);
+    held_buffer->head = buffer->head;
+    held_buffer->tail = &buffer->tail;
+    held_buffer->tail_mapped_string = buffer->tail.mapped_string;
+    return held_buffer_value;
+}
 
-    c = buffer->head;
-    mapped_strings_count = 0;
-    while (c != &buffer->tail) {
-        if (c->mapped_string != NO_MAPPED_STRING) {
-            held_buffer->mapped_strings[mapped_strings_count] = c->mapped_string;
-            mapped_strings_count++;
-        }
-        c = c->next;
+void MessagePack_Buffer_release(VALUE held_buffer_value)
+{
+    if (held_buffer_value == Qnil) {
+        return;
     }
-    if (c->mapped_string != NO_MAPPED_STRING) {
-        held_buffer->mapped_strings[mapped_strings_count] = c->mapped_string;
-        mapped_strings_count++;
-    }
-    held_buffer->size = mapped_strings_count;
-    return TypedData_Wrap_Struct(cMessagePack_HeldBuffer, &held_buffer_data_type, held_buffer);
+
+    msgpack_held_buffer_t* held_buffer;
+    TypedData_Get_Struct(held_buffer_value, msgpack_held_buffer_t, &held_buffer_data_type, held_buffer);
+    held_buffer->head = NULL;
 }
 
 
