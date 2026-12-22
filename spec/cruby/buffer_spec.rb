@@ -616,6 +616,33 @@ describe Buffer do
     buffer.to_a.should == ["b" + "c" * 1000]
   end
 
+  it "rejects lengths that are not non-negative integers" do
+    buffer = Buffer.new
+    buffer << "abc"
+
+    [:skip, :skip_all, :read, :read_all].each do |method|
+      lambda { buffer.public_send(method, -1) }.should raise_error(ArgumentError)
+      lambda { buffer.public_send(method, "1") }.should raise_error(TypeError)
+      lambda { buffer.public_send(method, 1 << 64) }.should raise_error(RangeError)
+    end
+    [:skip, :skip_all, :read_all].each do |method|
+      lambda { buffer.public_send(method, nil) }.should raise_error(TypeError)
+    end
+
+    buffer.read.should == "abc"
+  end
+
+  it "reads everything when #read is given a nil length" do
+    buffer = Buffer.new
+    buffer << "abc"
+    buffer.read(nil).should == "abc"
+
+    buffer << "def"
+    out = +""
+    buffer.read(nil, out).should equal(out)
+    out.should == "def"
+  end
+
   it "doesn't allow #dup or #clone" do
     expect(subject).to_not respond_to :dup
     expect(subject).to_not respond_to :clone

@@ -401,11 +401,22 @@ static inline VALUE read_all(msgpack_buffer_t* b, VALUE out)
     return out;
 }
 
+static unsigned long length_arg(VALUE n)
+{
+    long length = NUM2LONG(n);
+
+    if(length < 0) {
+        rb_raise(rb_eArgError, "negative length %ld given", length);
+    }
+
+    return length;
+}
+
 static VALUE Buffer_skip(VALUE self, VALUE sn)
 {
     msgpack_buffer_t *b = MessagePack_Buffer_get(self);
 
-    unsigned long n = FIX2ULONG(sn);
+    unsigned long n = length_arg(sn);
 
     /* do nothing */
     if(n == 0) {
@@ -420,7 +431,7 @@ static VALUE Buffer_skip_all(VALUE self, VALUE sn)
 {
     msgpack_buffer_t *b = MessagePack_Buffer_get(self);
 
-    unsigned long n = FIX2ULONG(sn);
+    unsigned long n = length_arg(sn);
 
     /* do nothing */
     if(n == 0) {
@@ -447,7 +458,7 @@ static VALUE Buffer_read_all(int argc, VALUE* argv, VALUE self)
         out = argv[1];
         /* pass through */
     case 1:
-        n = FIX2ULONG(argv[0]);
+        n = length_arg(argv[0]);
         break;
     case 0:
         all = true;
@@ -493,7 +504,12 @@ static VALUE Buffer_read(int argc, VALUE* argv, VALUE self)
         out = argv[1];
         /* pass through */
     case 1:
-        n = FIX2ULONG(argv[0]);
+        /* like IO#read, a nil length reads everything */
+        if(NIL_P(argv[0])) {
+            all = true;
+        } else {
+            n = length_arg(argv[0]);
+        }
         break;
     case 0:
         all = true;
