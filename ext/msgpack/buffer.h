@@ -509,8 +509,8 @@ static inline VALUE build_interned_string(const char *str, const long length)
 # ifdef HAVE_RB_ENC_INTERNED_STR
     return rb_enc_interned_str(str, length, rb_utf8_encoding());
 # else
-    VALUE rstring = rb_utf8_str_new(str, length);
-    return rb_funcall(rb_str_freeze(rstring), s_uminus, 0);
+    // Ruby 2.5 doesn't deduplicate strings that are already frozen.
+    return rb_funcall(rb_utf8_str_new(str, length), s_uminus, 0);
 # endif
 }
 
