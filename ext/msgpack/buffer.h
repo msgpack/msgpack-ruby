@@ -507,6 +507,9 @@ struct msgpack_key_cache_t {
 static inline VALUE build_interned_string(const char *str, const long length)
 {
 # ifdef HAVE_RB_ENC_INTERNED_STR
+    if (RB_ENC_INTERNED_STR_NULL_CHECK && length == 0) {
+        str = "";
+    }
     return rb_enc_interned_str(str, length, rb_utf8_encoding());
 # else
     // Ruby 2.5 doesn't deduplicate strings that are already frozen.
