@@ -109,6 +109,11 @@ public class Encoder {
     return readRubyString();
   }
 
+  public IRubyObject encodeBin(RubyString object) {
+    appendStringBytes(object, !compatibilityMode);
+    return readRubyString();
+  }
+
   public IRubyObject encodeFloat32(RubyNumeric numeric) {
     appendFloat32(numeric);
     return readRubyString();
@@ -273,6 +278,10 @@ public class Encoder {
     if (encoding != utf8Encoding && encoding != binaryEncoding) {
       object = (RubyString)(object).encode(runtime.getCurrentContext(), runtime.getEncodingService().getEncoding(utf8Encoding));
     }
+    appendStringBytes(object, binary);
+  }
+
+  private void appendStringBytes(RubyString object, boolean binary) {
     ByteList bytes = object.getByteList();
     int length = bytes.length();
     appendStringHeader(length, binary);

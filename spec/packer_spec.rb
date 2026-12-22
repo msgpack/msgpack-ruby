@@ -183,6 +183,29 @@ describe MessagePack::Packer do
     packer.to_s.should == "\xC4\x05hello"
   end
 
+  it 'write_bin writes the bytes of a string in any encoding' do
+    str = "\u00e9"
+    packer.write_bin(str)
+    packer.write_bin("ab".encode(Encoding::UTF_16LE))
+    packer.write_bin("\xFF".dup.force_encoding(Encoding::UTF_8))
+    packer.to_s.should == "\xC4\x02\xC3\xA9\xC4\x04a\x00b\x00\xC4\x01\xFF".b
+    str.encoding.should == Encoding::UTF_8
+  end
+
+  it 'write_bin writes the bytes of a long string in another encoding' do
+    str = "\u00e9" * 512
+    packer = MessagePack::Packer.new(write_reference_threshold: 256)
+    packer.write_bin(str)
+    str.replace("x")
+    packer.to_s.should == "\xC5\x04\x00".b + ("\u00e9" * 512).b
+  end
+
+  it 'write_bin writes a raw header in compatibility mode' do
+    packer = MessagePack::Packer.new(compatibility_mode: true)
+    packer.write_bin("\u00e9")
+    packer.to_s.should == "\xA2\xC3\xA9".b
+  end
+
   describe '#write_float32' do
     tests = [
       ['small floats', 3.14, "\xCA\x40\x48\xF5\xC3"],
