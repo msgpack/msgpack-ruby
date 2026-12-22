@@ -103,6 +103,9 @@ size_t msgpack_buffer_memsize(const msgpack_buffer_t* b)
         memsize += sizeof(msgpack_buffer_chunk_t);
         if(c->mapped_string != NO_MAPPED_STRING) {
             memsize += (c->last - c->first);
+        } else if(c->mem != NULL && !c->rmem) {
+            char* end = (c == &b->tail) ? b->tail_buffer_end : c->last;
+            memsize += (end - c->first);
         }
         c = c->next;
     }
@@ -445,7 +448,7 @@ void _msgpack_buffer_expand(msgpack_buffer_t* b, const char* data, size_t length
     size_t capacity = b->tail.last - b->tail.first;
 
     /* can't realloc mapped chunk or rmem page */
-    if(b->tail.mapped_string != NO_MAPPED_STRING || capacity <= MSGPACK_RMEM_PAGE_SIZE) {
+    if(b->tail.first == NULL || b->tail.mapped_string != NO_MAPPED_STRING || b->tail.rmem) {
         /* allocate new chunk */
         _msgpack_buffer_add_new_chunk(b);
 
@@ -471,8 +474,28 @@ void _msgpack_buffer_expand(msgpack_buffer_t* b, const char* data, size_t length
     } else {
         /* realloc malloc()ed chunk or NULL */
         size_t tail_filled = b->tail.last - b->tail.first;
-        char* mem = _msgpack_buffer_chunk_realloc(b, &b->tail,
-                b->tail.first, tail_filled+length, &capacity);
+        size_t read_offset = 0;
+        char* mem = b->tail.first;
+
+        /* consider read_buffer */
+        if(b->head == &b->tail) {
+            read_offset = b->read_buffer - b->tail.first;
+            size_t unread = tail_filled - read_offset;
+            /* Without this, a chunk that is never read to its very end keeps every
+             * byte it ever held. Moving at most as much as was read since the last
+             * move keeps the cost linear. */
+            if(read_offset >= unread) {
+                memmove(mem, b->read_buffer, unread);
+                tail_filled = unread;
+                read_offset = 0;
+                capacity = b->tail_buffer_end - mem;
+            }
+        }
+
+        if(capacity < tail_filled + length) {
+            mem = _msgpack_buffer_chunk_realloc(b, &b->tail,
+                    mem, tail_filled+length, &capacity);
+        }
 
         char* last = mem + tail_filled;
         if(data != NULL) {
@@ -480,9 +503,7 @@ void _msgpack_buffer_expand(msgpack_buffer_t* b, const char* data, size_t length
             last += length;
         }
 
-        /* consider read_buffer */
         if(b->head == &b->tail) {
-            size_t read_offset = b->read_buffer - b->head->first;
             b->read_buffer = mem + read_offset;
         }
 
