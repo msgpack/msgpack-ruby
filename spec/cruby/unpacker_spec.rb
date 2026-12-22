@@ -82,6 +82,13 @@ describe Unpacker do
         3.times { unpacker.feed(object.to_msgpack).read.should == object }
       end
 
+      it 'unpacks an empty key at the end of the buffer' do
+        objects = []
+        ["\x81\xa0", "\x01"].each { |data| unpacker.feed_each(data) { |object| objects << object } }
+
+        objects.should == [{ (symbolize_keys ? :"" : "") => 1 }]
+      end
+
       it 'returns the same object for repeated keys' do
         [55, 56].each do |size|
           key = ("a" * size).force_encoding(Encoding::UTF_8)
