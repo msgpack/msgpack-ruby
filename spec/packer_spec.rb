@@ -599,6 +599,22 @@ describe MessagePack::Packer do
       MessagePack::ExtensionValue.new(-1, "a"*65538).to_msgpack.should ==
         [0xc9, 65538, -1].pack('CNC') + "a"*65538
     end
+
+    it "rejects a payload too long for the ext 32 format" do
+      skip "a String can't be that long" if IS_JRUBY || IS_TRUFFLERUBY || [0].pack("l!").bytesize < 8
+
+      begin
+        payload = "\0" * 0x1_0000_0000
+      rescue NoMemoryError
+        skip "not enough memory for a 4 GiB String"
+      end
+
+      expect { packer.write_ext(1, payload) }.to raise_error(ArgumentError, /too long to pack/)
+      expect(packer.to_s).to eq("")
+
+      packer.write_ext(1, payload.byteslice(1, 0xffff_ffff))
+      expect(packer.buffer.read(6)).to eq([0xc9, 0xffff_ffff, 1].pack('CNC'))
+    end
   end
 
   it "doesn't allow #dup or #clone" do
