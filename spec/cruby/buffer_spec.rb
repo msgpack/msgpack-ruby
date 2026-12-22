@@ -674,6 +674,65 @@ describe Buffer do
     expect(b1.read_all).to eq(('C' * 128).b)
   end
 
+  it "stays usable after a write fails to allocate memory" do
+    skip "requires procfs" unless File.readable?("/proc/self/status")
+    skip "allocates memory through the VM" if IS_TRUFFLERUBY
+
+    buffer = Buffer.new(write_reference_threshold: 1 << 40)
+    buffer.write("a" * 100)
+    data = "\0" * (1 << 30)
+
+    limits = Process.getrlimit(:AS)
+    vm_size = File.read("/proc/self/status")[/VmSize:\s+(\d+)/, 1].to_i * 1024
+    begin
+      Process.setrlimit(:AS, [vm_size + (1 << 29), limits.last].min, limits.last)
+      expect { buffer.write(data) }.to raise_error(NoMemoryError)
+    ensure
+      Process.setrlimit(:AS, *limits)
+    end
+
+    buffer.size.should == 100
+    buffer.write("c" * 100)
+    buffer.read(100).should == "a" * 100
+    Buffer.new.write("b" * 100)
+    buffer.read.should == "c" * 100
+  end
+
+  it "stays usable after the page pool fails to grow" do
+    skip "requires procfs" unless File.readable?("/proc/self/status")
+    skip "allocates memory through the VM" if IS_TRUFFLERUBY
+    skip "valgrind needs memory in the child process" if ENV["RUBY_MEMCHECK_RUNNING"]
+
+    # A fresh process has little free heap memory, so the allocation of new pages fails.
+    script = <<~'RUBY'
+      require "msgpack"
+      buffers = Array.new(1024) { MessagePack::Buffer.new }
+      page = "a" * 4096
+      limits = Process.getrlimit(:AS)
+      vm_size = File.read("/proc/self/status")[/VmSize:\s+(\d+)/, 1].to_i * 1024
+      Process.setrlimit(:AS, [vm_size + 96 * 1024, limits.last].min, limits.last)
+      failed = buffers.find do |buffer|
+        begin
+          buffer.write(page)
+          false
+        rescue NoMemoryError
+          true
+        end
+      end
+      Process.setrlimit(:AS, *limits)
+      if failed
+        failed.write(page)
+        print failed.read == page
+      else
+        print "no failure"
+      end
+    RUBY
+    lib = File.expand_path("../../lib", __dir__)
+    output = IO.popen([RbConfig.ruby, "-I", lib, "-e", script], &:read)
+    skip "the page pool never failed to grow" if output == "no failure"
+    output.should == "true"
+  end
+
   it "keeps an rmem page alive while a later chunk still points into it" do
     threshold = 1024
     long = 'L' * (threshold * 2)

@@ -285,12 +285,12 @@ static inline void _msgpack_buffer_transfer_rmem_owner(msgpack_buffer_t* b, msgp
 
 static inline void _msgpack_buffer_add_new_chunk(msgpack_buffer_t* b)
 {
-    if(b->head == &b->tail) {
-        if(b->tail.first == NULL) {
-            /* empty buffer */
-            return;
-        }
+    if(b->tail.first == NULL) {
+        /* empty tail */
+        return;
+    }
 
+    if(b->head == &b->tail) {
         msgpack_buffer_chunk_t* nc = _msgpack_buffer_alloc_new_chunk(b);
 
         *nc = b->tail;
@@ -316,6 +316,14 @@ static inline void _msgpack_buffer_add_new_chunk(msgpack_buffer_t* b)
         before_tail->next = nc;
         nc->next = &b->tail;
     }
+
+    /* nc owns the memory now. The caller may fail to allocate new memory for the
+     * tail, and both would release the same memory if the tail kept pointing to it. */
+    b->tail.first = NULL;
+    b->tail.last = NULL;
+    b->tail.mem = NULL;
+    b->tail.mapped_string = NO_MAPPED_STRING;
+    b->tail_buffer_end = NULL;
 }
 
 static inline void _msgpack_buffer_append_reference(msgpack_buffer_t* b, VALUE string)
