@@ -761,6 +761,17 @@ describe MessagePack::Unpacker do
       MessagePack.unpack(MessagePack.pack(array)).should == array
       MessagePack.unpack(MessagePack.pack(map)).should == map
     end
+
+    it 'unpacks nested arrays and maps fed one byte at a time' do
+      value = 12.times.inject(Array.new(300, 1)) do |inner, i|
+        [Array.new(i, i), { 'inner' => inner, 'i' => i }, i]
+      end
+      data = MessagePack.pack(value)
+
+      objects = []
+      data.each_char { |byte| unpacker.feed_each(byte) { |object| objects << object } }
+      objects.should == [value]
+    end
   end
 
   context 'extensions' do

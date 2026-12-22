@@ -79,7 +79,17 @@ static inline int16_t initial_buffer_size(msgpack_unpacker_t* uk, long count, si
     if((size_t)count > (size_t)INITIAL_BUFFER_CAPACITY_MAX) {
         count = INITIAL_BUFFER_CAPACITY_MAX;
     }
-    size_t available = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), count * bytes_per_element) / bytes_per_element;
+
+    /* Each element the enclosing containers still expect, besides the one being
+     * read, needs at least one more byte. Without counting them, every nested
+     * header could reserve against the same buffered bytes. */
+    size_t claimed = 0;
+    for(size_t i = 0; i < uk->stack.depth; i++) {
+        claimed += uk->stack.data[i].count - 1;
+    }
+
+    size_t readable = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), claimed + count * bytes_per_element);
+    size_t available = readable > claimed ? (readable - claimed) / bytes_per_element : 0;
     return ((size_t)count > available) ? (int16_t)available : (int16_t)count;
 }
 
