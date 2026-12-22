@@ -354,8 +354,8 @@ static inline void msgpack_packer_write_map_header(msgpack_packer_t* pk, unsigne
 static inline unsigned int msgpack_packer_string_length(VALUE v)
 {
     unsigned long len = RSTRING_LEN(v);
-    if(RB_UNLIKELY(len > 0xffffffffUL)) {
-        rb_raise(rb_eArgError, "size of string is too long to pack: %lu bytes should be <= %lu", len, 0xffffffffUL);
+    if(RB_UNLIKELY(len > UINT32_MAX)) {
+        rb_raise(rb_eArgError, "size of string is too long to pack: %lu bytes should be <= %u", len, UINT32_MAX);
     }
     return (unsigned int)len;
 }
