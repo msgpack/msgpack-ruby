@@ -288,6 +288,59 @@ describe MessagePack::Packer do
 
       packer.to_s.should == "after".to_msgpack
     end
+
+    it 'keeps earlier values that share a memory page with the unfinished array' do
+      long = "a" * 600_000
+      packer.write(long).write("before")
+      expect { packer.write([long, 1, long, too_big]) }.to raise_error(RangeError)
+      others = Array.new(3) { MessagePack::Packer.new.write("x" * 4_000) }
+      packer.write("after")
+
+      packer.to_s.should == long.to_msgpack + "before".to_msgpack + "after".to_msgpack
+      others.size.should == 3
+    end
+
+    it 'drops the unfinished array when only earlier values were flushed to io' do
+      io = StringIO.new
+      packer = MessagePack::Packer.new(io)
+      packer.write("a" * 5_000)
+      expect { packer.write([1, too_big]) }.to raise_error(RangeError)
+      packer.write("after").flush
+
+      io.string.should == ("a" * 5_000).to_msgpack + "after".to_msgpack
+    end
+  end
+
+  it 'drops the header of a value when io raises' do
+    io_class = Class.new(StringIO) do
+      attr_accessor :broken
+
+      def write(*)
+        raise IOError if broken
+        super
+      end
+    end
+    long = "a" * 5_000
+    writes = {
+      write: [long],
+      write_string: [long],
+      write_bin: [long],
+      write_symbol: [long.to_sym],
+      write_extension: [MessagePack::ExtensionValue.new(1, long)],
+    }
+    writes[:write_ext] = [1, long] unless IS_JRUBY
+
+    writes.each do |method, args|
+      io = io_class.new
+      packer = MessagePack::Packer.new(io)
+      packer.write("before")
+      io.broken = true
+      expect { packer.public_send(method, *args) }.to raise_error(IOError)
+      io.broken = false
+      packer.write("after").flush
+
+      io.string.should == "before".to_msgpack + "after".to_msgpack
+    end
   end
 
   it 'to_msgpack returns String' do

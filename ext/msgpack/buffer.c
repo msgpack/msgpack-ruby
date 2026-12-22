@@ -617,7 +617,9 @@ VALUE msgpack_buffer_all_as_string(msgpack_buffer_t* b)
 
     while(true) {
         avail = c->last - c->first;
-        memcpy(buffer, c->first, avail);
+        if(avail > 0) {
+            memcpy(buffer, c->first, avail);
+        }
 
         if(length <= avail) {
             return string;

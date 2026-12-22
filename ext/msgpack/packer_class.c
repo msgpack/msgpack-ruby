@@ -152,17 +152,58 @@ static VALUE packer_write_body(VALUE value)
 
 /* The header of a container is written before its elements, so an exception
  * would leave a container that takes in whatever is written next. */
-static void packer_write_or_rollback(msgpack_packer_t* pk, void (*write)(msgpack_packer_t* pk, VALUE v), VALUE v)
+static void packer_call_or_rollback(msgpack_packer_t* pk, VALUE (*body)(VALUE args), VALUE args)
 {
+    if(msgpack_buffer_has_io(PACKER_BUFFER_(pk))) {
+        /* Flush earlier values now, so that a later flush always includes a
+         * part of this value. Every packer write starts with at most 9 bytes. */
+        msgpack_buffer_ensure_writable(PACKER_BUFFER_(pk), 9);
+    }
+
     msgpack_buffer_position_t position = msgpack_buffer_end_position(PACKER_BUFFER_(pk));
-    packer_write_args_t args = { pk, write, v };
     int state = 0;
 
-    rb_protect(packer_write_body, (VALUE)&args, &state);
+    rb_protect(body, args, &state);
     if(state) {
         msgpack_buffer_rollback(PACKER_BUFFER_(pk), position);
         rb_jump_tag(state);
     }
+}
+
+static void packer_write_or_rollback(msgpack_packer_t* pk, void (*write)(msgpack_packer_t* pk, VALUE v), VALUE v)
+{
+    packer_write_args_t args = { pk, write, v };
+    packer_call_or_rollback(pk, packer_write_body, (VALUE)&args);
+}
+
+/* A scalar can only fail halfway when making room for its body calls io.write */
+static void packer_write_scalar(msgpack_packer_t* pk, void (*write)(msgpack_packer_t* pk, VALUE v), VALUE v)
+{
+    if(msgpack_buffer_has_io(PACKER_BUFFER_(pk))) {
+        packer_write_or_rollback(pk, write, v);
+    } else {
+        write(pk, v);
+    }
+}
+
+typedef struct packer_write_ext_args_t packer_write_ext_args_t;
+struct packer_write_ext_args_t {
+    msgpack_packer_t* pk;
+    int ext_type;
+    VALUE payload;
+};
+
+static VALUE packer_write_ext_body(VALUE value)
+{
+    packer_write_ext_args_t* args = (packer_write_ext_args_t*)value;
+    msgpack_packer_write_ext(args->pk, args->ext_type, args->payload);
+    return Qnil;
+}
+
+static void packer_write_ext_or_rollback(msgpack_packer_t* pk, int ext_type, VALUE payload)
+{
+    packer_write_ext_args_t args = { pk, ext_type, payload };
+    packer_call_or_rollback(pk, packer_write_ext_body, (VALUE)&args);
 }
 
 static VALUE Packer_write(VALUE self, VALUE v)
@@ -170,7 +211,7 @@ static VALUE Packer_write(VALUE self, VALUE v)
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
 
     if(RB_SPECIAL_CONST_P(v) || RB_TYPE_P(v, T_STRING) || RB_TYPE_P(v, T_SYMBOL) || RB_TYPE_P(v, T_FLOAT) || RB_TYPE_P(v, T_BIGNUM)) {
-        msgpack_packer_write_value(pk, v);
+        packer_write_scalar(pk, msgpack_packer_write_value, v);
     } else {
         packer_write_or_rollback(pk, msgpack_packer_write_value, v);
     }
@@ -209,7 +250,7 @@ static VALUE Packer_write_string(VALUE self, VALUE obj)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_STRING);
-    msgpack_packer_write_string_value(pk, obj);
+    packer_write_scalar(pk, msgpack_packer_write_string_value, obj);
     return self;
 }
 
@@ -221,7 +262,7 @@ static VALUE Packer_write_bin(VALUE self, VALUE obj)
     VALUE enc = rb_enc_from_encoding(rb_ascii8bit_encoding());
     obj = rb_str_encode(obj, enc, 0, Qnil);
 
-    msgpack_packer_write_string_value(pk, obj);
+    packer_write_scalar(pk, msgpack_packer_write_string_value, obj);
     return self;
 }
 
@@ -245,7 +286,7 @@ static VALUE Packer_write_symbol(VALUE self, VALUE obj)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_SYMBOL);
-    msgpack_packer_write_symbol_value(pk, obj);
+    packer_write_scalar(pk, msgpack_packer_write_symbol_value, obj);
     return self;
 }
 
@@ -257,7 +298,7 @@ static VALUE Packer_write_int(VALUE self, VALUE obj)
         msgpack_packer_write_fixnum_value(pk, obj);
     } else {
         Check_Type(obj, T_BIGNUM);
-        msgpack_packer_write_bignum_value(pk, obj);
+        packer_write_scalar(pk, msgpack_packer_write_bignum_value, obj);
     }
     return self;
 }
@@ -278,7 +319,7 @@ static VALUE Packer_write_extension(VALUE self, VALUE obj)
     }
     VALUE payload = RSTRUCT_GET(obj, 1);
     StringValue(payload);
-    msgpack_packer_write_ext(pk, ext_type, payload);
+    packer_write_ext_or_rollback(pk, ext_type, payload);
 
     return self;
 }
@@ -323,7 +364,7 @@ static VALUE Packer_write_ext(VALUE self, VALUE type, VALUE data)
         rb_raise(rb_eRangeError, "integer %d too big to convert to `signed char'", ext_type);
     }
     StringValue(data);
-    msgpack_packer_write_ext(pk, ext_type, data);
+    packer_write_ext_or_rollback(pk, ext_type, data);
     return self;
 }
 
