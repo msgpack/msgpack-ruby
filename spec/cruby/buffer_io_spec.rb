@@ -183,6 +183,31 @@ describe Buffer do
     }
   end
 
+  it 'skip limits the size of a read' do
+    { 1024 => 64 * 1024, 128 * 1024 => 128 * 1024 }.each do |io_buffer_size, limit|
+      sizes = []
+      io = StringIO.new("a" * 200_000)
+      io.define_singleton_method(:readpartial) do |size, *args|
+        sizes << size
+        super(size, *args)
+      end
+      b = Buffer.new(io, io_buffer_size: io_buffer_size)
+
+      b.skip(1 << 20).should == 200_000
+      sizes.max.should == limit
+    end
+  end
+
+  it 'skip rejects a negative length without reading' do
+    io = StringIO.new("abc")
+    b = Buffer.new(io)
+
+    lambda {
+      b.skip(-1)
+    }.should raise_error(ArgumentError)
+    io.pos.should == 0
+  end
+
   it 'random skip_all' do
     r = Random.new(random_seed)
 

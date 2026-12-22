@@ -698,6 +698,13 @@ size_t _msgpack_buffer_skip_from_io(msgpack_buffer_t* b, size_t length)
         b->io_buffer = rb_str_buf_new(0);
     }
 
+    /* a shorter read would discard the rest of a UDP datagram */
+    size_t min_read = 64 * 1024;
+    size_t max = b->io_buffer_size > min_read ? b->io_buffer_size : min_read;
+    if(length > max) {
+        length = max;
+    }
+
     VALUE ret = rb_funcall(b->io, b->io_partial_read_method, 2, SIZET2NUM(length), b->io_buffer);
     if(ret == Qnil) {
         return 0;
