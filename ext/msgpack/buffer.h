@@ -495,6 +495,8 @@ static inline VALUE msgpack_buffer_read_top_as_symbol(msgpack_buffer_t* b, size_
 // As such, binary search into a sorted array gives a good tradeoff between compactness and
 // performance.
 #define MSGPACK_KEY_CACHE_CAPACITY 63
+// Entries live as long as the unpacker, so long keys would hold a lot of memory.
+#define MSGPACK_KEY_CACHE_MAX_ENTRY_LENGTH 55
 
 typedef struct msgpack_key_cache_t msgpack_key_cache_t;
 struct msgpack_key_cache_t {
@@ -507,8 +509,8 @@ static inline VALUE build_interned_string(const char *str, const long length)
 # ifdef HAVE_RB_ENC_INTERNED_STR
     return rb_enc_interned_str(str, length, rb_utf8_encoding());
 # else
-    VALUE rstring = rb_utf8_str_new(str, length);
-    return rb_funcall(rb_str_freeze(rstring), s_uminus, 0);
+    // Ruby 2.5 doesn't deduplicate strings that are already frozen.
+    return rb_funcall(rb_utf8_str_new(str, length), s_uminus, 0);
 # endif
 }
 
@@ -536,6 +538,10 @@ static inline int rstring_cache_cmp(const char *str, const long length, VALUE rs
 
 static VALUE rstring_cache_fetch(msgpack_key_cache_t *cache, const char *str, const long length)
 {
+    if (RB_UNLIKELY(length > MSGPACK_KEY_CACHE_MAX_ENTRY_LENGTH)) {
+        return build_interned_string(str, length);
+    }
+
     int low = 0;
     int high = cache->length - 1;
     int mid = 0;
@@ -569,6 +575,10 @@ static VALUE rstring_cache_fetch(msgpack_key_cache_t *cache, const char *str, co
 
 static VALUE rsymbol_cache_fetch(msgpack_key_cache_t *cache, const char *str, const long length)
 {
+    if (RB_UNLIKELY(length > MSGPACK_KEY_CACHE_MAX_ENTRY_LENGTH)) {
+        return build_symbol(str, length);
+    }
+
     int low = 0;
     int high = cache->length - 1;
     int mid = 0;

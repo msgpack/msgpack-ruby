@@ -68,6 +68,38 @@ describe Unpacker do
     }.should raise_error(MessagePack::MalformedFormatError)
   end
 
+  [false, true].each do |symbolize_keys|
+    context "with key_cache: true, symbolize_keys: #{symbolize_keys}" do
+      let(:unpacker) { Unpacker.new(key_cache: true, symbolize_keys: symbolize_keys) }
+
+      it 'unpacks short and long keys' do
+        # Binary keys don't use the cache.
+        keys = [1, 54, 55, 56, 300].flat_map { |size| ["a" * size, "b" * size] }
+        keys.each { |key| key.force_encoding(Encoding::UTF_8) }
+        keys.map!(&:to_sym) if symbolize_keys
+        object = keys.each_with_index.to_h
+
+        3.times { unpacker.feed(object.to_msgpack).read.should == object }
+      end
+
+      it 'returns the same object for repeated keys' do
+        [55, 56].each do |size|
+          key = ("a" * size).force_encoding(Encoding::UTF_8)
+          first, second = unpacker.feed([{ key => 1 }, { key => 1 }].to_msgpack).read.map { |hash| hash.keys.first }
+          first.should equal(second)
+        end
+      end
+
+      it "doesn't keep long keys" do
+        size = 12_345
+        60.times { |i| unpacker.feed({ i.to_s.ljust(size, "k") => 1 }.to_msgpack).read }
+        3.times { GC.start }
+
+        ObjectSpace.each_object(String).count { |string| string.bytesize == size }.should < 30
+      end
+    end
+  end
+
   it 'skip_nil keeps invalid byte' do
     unpacker.feed("\xc1\x01")
     unpacker.skip_nil.should == false
