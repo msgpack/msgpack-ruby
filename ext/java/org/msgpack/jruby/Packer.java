@@ -150,8 +150,9 @@ public class Packer extends RubyObject {
   @JRubyMethod(name = "write_bin")
   public IRubyObject writeBin(ThreadContext ctx, IRubyObject obj) {
     checkType(ctx, obj, org.jruby.RubyString.class);
-    obj = ((org.jruby.RubyString) obj).encode(ctx, ctx.runtime.getEncodingService().getEncoding(binaryEncoding));
-    return write(ctx, obj);
+    org.jruby.RubyString str = ((org.jruby.RubyString) obj).strDup(ctx.runtime);
+    str.force_encoding(ctx, ctx.runtime.getEncodingService().getEncoding(binaryEncoding));
+    return write(ctx, str);
   }
 
   @JRubyMethod(name = "write_hash")

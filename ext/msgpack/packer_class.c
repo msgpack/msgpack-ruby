@@ -176,8 +176,10 @@ static VALUE Packer_write_bin(VALUE self, VALUE obj)
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_STRING);
 
-    VALUE enc = rb_enc_from_encoding(rb_ascii8bit_encoding());
-    obj = rb_str_encode(obj, enc, 0, Qnil);
+    if(ENCODING_GET_INLINED(obj) != msgpack_rb_encindex_ascii8bit) {
+        obj = rb_str_dup(obj);
+        rb_enc_associate_index(obj, msgpack_rb_encindex_ascii8bit);
+    }
 
     msgpack_packer_write_string_value(pk, obj);
     return self;
