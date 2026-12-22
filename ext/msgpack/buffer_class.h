@@ -25,7 +25,12 @@ extern VALUE cMessagePack_Buffer;
 void MessagePack_Buffer_module_init(VALUE mMessagePack);
 
 VALUE MessagePack_Buffer_wrap(msgpack_buffer_t* b, VALUE owner);
-VALUE MessagePack_Buffer_hold(msgpack_buffer_t* b);
+
+/* Keeps the mapped strings of b alive while b is replaced by another buffer.
+ * Release it after b is restored and before b is changed. */
+VALUE MessagePack_Buffer_hold(const msgpack_buffer_t* b);
+
+void MessagePack_Buffer_release(VALUE held_buffer);
 
 void MessagePack_Buffer_set_options(msgpack_buffer_t* b, VALUE io, VALUE options);
 

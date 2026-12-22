@@ -94,6 +94,8 @@ struct msgpack_buffer_t {
     char* rmem_end;
     void** rmem_owner;
 
+    bool has_mapped_string;  /* stays true until the buffer gets empty */
+
     VALUE io;
     VALUE io_buffer;
     ID io_write_all_method;

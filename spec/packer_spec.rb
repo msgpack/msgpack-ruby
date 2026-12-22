@@ -661,6 +661,101 @@ describe MessagePack::Packer do
     packer.full_pack
   end
 
+  # Runs GC on every allocation and allocates strings of these sizes, so that
+  # strings collected too early have their memory reused before they are read.
+  def collect_and_reuse_strings(*sizes)
+    stress = GC.stress
+    GC.stress = true
+    sizes.each { |size| 10.times { "z" * size } }
+  ensure
+    GC.stress = stress
+  end
+
+  it "keeps long strings written before a recursive extension type" do
+    type = Class.new
+    factory = MessagePack::Factory.new
+    factory.register_type(
+      0x01,
+      type,
+      packer: ->(_, packer) do
+        packer.write(1)
+        collect_and_reuse_strings(10_000)
+      end,
+      recursive: true
+    )
+
+    expected = 3.times.map { |i| MessagePack.pack(i.to_s * 10_000) }.join + "\xd4\x01\x01".b
+    3.times do
+      packer = factory.packer(write_reference_threshold: 256)
+      3.times { |i| packer.write(i.to_s * 10_000) }
+      packer.write(type.new)
+      packer.to_s.should == expected
+    end
+  end
+
+  it "keeps long strings written before nested recursive extension types" do
+    outer = Class.new
+    inner = Class.new
+    collect = false
+    factory = MessagePack::Factory.new
+    factory.register_type(
+      0x01,
+      outer,
+      packer: ->(_, packer) do
+        3.times { |i| packer.write(i.to_s * 600_000) }
+        packer.write(inner.new)
+      end,
+      recursive: true
+    )
+    factory.register_type(
+      0x02,
+      inner,
+      packer: ->(_, packer) do
+        collect_and_reuse_strings(600_000, 10_000) if collect
+        packer.write(1)
+      end,
+      recursive: true
+    )
+
+    pack = lambda do
+      packer = factory.packer(write_reference_threshold: 256)
+      3.times { |i| packer.write(i.to_s * 10_000) }
+      packer.write(outer.new)
+      packer.to_s
+    end
+
+    expected = pack.call
+    collect = true
+    3.times { pack.call.should == expected }
+  end
+
+  it "keeps long strings written before a recursive extension type suspended in a Fiber" do
+    skip "Fibers can't yield across rb_protect before Ruby 3.1" if RUBY_VERSION < "3.1"
+
+    type = Class.new
+    factory = MessagePack::Factory.new
+    factory.register_type(
+      0x01,
+      type,
+      packer: ->(_, packer) do
+        Fiber.yield
+        packer.write(1)
+      end,
+      recursive: true
+    )
+
+    expected = 3.times.map { |i| MessagePack.pack(i.to_s * 10_000) }.join + "\xd4\x01\x01".b
+    3.times do
+      packer = factory.packer(write_reference_threshold: 256)
+      3.times { |i| packer.write(i.to_s * 10_000) }
+      fiber = Fiber.new { packer.write(type.new) }
+      fiber.resume
+      collect_and_reuse_strings(10_000)
+      fiber.resume
+      packer.to_s.should == expected
+    end
+  end
+
   it "doesn't crash when recursive packer throw" do
     hash_with_indifferent_access = Class.new(Hash)
     msgpack = MessagePack::Factory.new
