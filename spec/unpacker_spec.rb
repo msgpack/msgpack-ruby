@@ -714,6 +714,14 @@ describe MessagePack::Unpacker do
       unpacker.feed("\xde\x00\x02\x01\x02\x03\x04")
       unpacker.read_map_header.should == 2
     end
+
+    it 'unpacks arrays and maps with more than 32767 elements' do
+      array = Array.new(40_000) { |i| i }
+      map = array.map { |i| [i, nil] }.to_h
+
+      MessagePack.unpack(MessagePack.pack(array)).should == array
+      MessagePack.unpack(MessagePack.pack(map)).should == map
+    end
   end
 
   context 'extensions' do

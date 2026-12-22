@@ -76,11 +76,11 @@ static inline VALUE rb_hash_new_capa_inline(long capa)
 
 static inline int16_t initial_buffer_size(msgpack_unpacker_t* uk, long count, size_t bytes_per_element)
 {
-    size_t available = msgpack_buffer_all_readable_size(UNPACKER_BUFFER_(uk)) / bytes_per_element;
-    if((size_t)count > available) {
-        count = (long)available;
+    if((size_t)count > (size_t)INITIAL_BUFFER_CAPACITY_MAX) {
+        count = INITIAL_BUFFER_CAPACITY_MAX;
     }
-    return (count > INITIAL_BUFFER_CAPACITY_MAX) ? INITIAL_BUFFER_CAPACITY_MAX : count;
+    size_t available = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), count * bytes_per_element) / bytes_per_element;
+    return ((size_t)count > available) ? (int16_t)available : (int16_t)count;
 }
 
 void msgpack_unpacker_static_init(void)
@@ -343,7 +343,7 @@ static int read_raw_body_cont(msgpack_unpacker_t* uk)
     size_t length = uk->reading_raw_remaining;
 
     if(uk->reading_raw == Qnil) {
-        size_t buffered_size = msgpack_buffer_all_readable_size(UNPACKER_BUFFER_(uk));
+        size_t buffered_size = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), length);
         uk->reading_raw = rb_str_buf_new(length > buffered_size ? buffered_size : length);
     }
 

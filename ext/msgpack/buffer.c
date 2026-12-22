@@ -231,23 +231,16 @@ size_t msgpack_buffer_read_nonblock(msgpack_buffer_t* b, char* buffer, size_t le
     }
 }
 
-size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b)
+size_t msgpack_buffer_readable_size_until(const msgpack_buffer_t* b, size_t enough)
 {
     size_t sz = msgpack_buffer_top_readable_size(b);
+    const msgpack_buffer_chunk_t* c = b->head;
 
-    if(b->head == &b->tail) {
-        return sz;
-    }
-
-    msgpack_buffer_chunk_t* c = b->head->next;
-
-    while(true) {
-        sz += c->last - c->first;
-        if(c == &b->tail) {
-            return sz;
-        }
+    while(sz < enough && c != &b->tail) {
         c = c->next;
+        sz += c->last - c->first;
     }
+    return sz;
 }
 
 bool _msgpack_buffer_read_all2(msgpack_buffer_t* b, char* buffer, size_t length)
@@ -298,16 +291,13 @@ static inline void _msgpack_buffer_add_new_chunk(msgpack_buffer_t* b)
         *nc = b->tail;
         _msgpack_buffer_transfer_rmem_owner(b, nc);
         b->head = nc;
+        b->before_tail = nc;
         nc->next = &b->tail;
 
     } else {
-        /* search node before tail */
-        msgpack_buffer_chunk_t* before_tail = b->head;
-        while(before_tail->next != &b->tail) {
-            before_tail = before_tail->next;
-        }
-
+        msgpack_buffer_chunk_t* before_tail = b->before_tail;
         msgpack_buffer_chunk_t* nc = _msgpack_buffer_alloc_new_chunk(b);
+        b->before_tail = nc;
 
         if(b->rmem_last == b->tail_buffer_end) {
             /* reuse unused rmem space */

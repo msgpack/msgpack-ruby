@@ -95,5 +95,12 @@ describe Unpacker do
       unpacker.read
     }.should raise_error(MessagePack::MalformedFormatError)
   end
+
+  it 'copies small fed pieces instead of keeping a chunk for each' do
+    data = MessagePack.pack(Array.new(1_000) { |i| i })
+    (0...data.bytesize).step(3) { |i| unpacker.feed(data.byteslice(i, 3)) }
+    unpacker.buffer.to_a.size.should < 10
+    unpacker.read.should == Array.new(1_000) { |i| i }
+  end
 end
 
