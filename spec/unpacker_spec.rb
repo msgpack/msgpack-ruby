@@ -705,6 +705,33 @@ describe MessagePack::Unpacker do
       MessagePack.unpack(MessagePack.pack(string)).encoding.should == string.encoding
     end
 
+    it 'detects invalid UTF-8 even if the input was scanned before' do
+      invalid = "\xFF".b * 300
+      packed = MessagePack.pack(invalid.dup.force_encoding(Encoding::UTF_8))
+      packed.valid_encoding?.should == true
+
+      string = MessagePack.unpack(packed)
+      string.b.should == invalid
+      string.valid_encoding?.should == false
+    end
+
+    it 'detects invalid UTF-8 even if the input was scanned before and split after the header' do
+      invalid = "\xFF".b * 300
+      packed = MessagePack.pack(invalid.dup.force_encoding(Encoding::UTF_8))
+      header = packed.byteslice(0, 3)
+      body = packed.byteslice(3, 300)
+      body.valid_encoding?.should == true
+
+      unpacker = described_class.new
+      unpacker.feed(header)
+      expect { unpacker.read }.to raise_error(EOFError)
+      unpacker.feed(body)
+
+      string = unpacker.read
+      string.b.should == invalid
+      string.valid_encoding?.should == false
+    end
+
     it 'returns correct size for array16 (issue #127)' do
       unpacker.feed("\xdc\x00\x01\x01")
       unpacker.read_array_header.should == 1
