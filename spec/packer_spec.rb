@@ -134,6 +134,20 @@ describe MessagePack::Packer do
     packer.to_s.should == "\x81"
   end
 
+  it 'write_*_header rejects negative sizes' do
+    expect { packer.write_array_header(-1) }.to raise_error(RangeError)
+    expect { packer.write_map_header(-1) }.to raise_error(RangeError)
+    expect { packer.write_bin_header(-1) }.to raise_error(RangeError)
+    packer.to_s.should == ""
+  end
+
+  it 'write_*_header rejects sizes over 32 bits' do
+    expect { packer.write_array_header(2**32) }.to raise_error(RangeError)
+    expect { packer.write_map_header(2**32) }.to raise_error(RangeError)
+    expect { packer.write_bin_header(2**32) }.to raise_error(RangeError)
+    packer.to_s.should == ""
+  end
+
   it 'write_bin_header 0' do
     packer.write_bin_header(0)
     packer.to_s.should == "\xC4\x00"

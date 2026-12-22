@@ -241,24 +241,36 @@ static VALUE Packer_write_extension(VALUE self, VALUE obj)
     return self;
 }
 
+static unsigned int Packer_header_size(VALUE n)
+{
+    long long size = NUM2LL(n);
+    if(size < 0) {
+        rb_raise(rb_eRangeError, "integer %lld too small to convert to `unsigned int'", size);
+    }
+    if(size > UINT_MAX) {
+        rb_raise(rb_eRangeError, "integer %lld too big to convert to `unsigned int'", size);
+    }
+    return (unsigned int)size;
+}
+
 static VALUE Packer_write_array_header(VALUE self, VALUE n)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_array_header(pk, NUM2UINT(n));
+    msgpack_packer_write_array_header(pk, Packer_header_size(n));
     return self;
 }
 
 static VALUE Packer_write_map_header(VALUE self, VALUE n)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_map_header(pk, NUM2UINT(n));
+    msgpack_packer_write_map_header(pk, Packer_header_size(n));
     return self;
 }
 
 static VALUE Packer_write_bin_header(VALUE self, VALUE n)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_bin_header(pk, NUM2UINT(n));
+    msgpack_packer_write_bin_header(pk, Packer_header_size(n));
     return self;
 }
 
