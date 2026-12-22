@@ -420,15 +420,6 @@ VALUE msgpack_buffer_all_as_string(msgpack_buffer_t* b);
 
 VALUE msgpack_buffer_all_as_string_array(msgpack_buffer_t* b);
 
-/* ENCODING_SET keeps the code range, but it was computed for the old encoding */
-static inline void msgpack_string_set_utf8(VALUE string)
-{
-    ENCODING_SET(string, msgpack_rb_encindex_utf8);
-    if(!ENC_CODERANGE_ASCIIONLY(string)) {
-        ENC_CODERANGE_CLEAR(string);
-    }
-}
-
 static inline VALUE _msgpack_buffer_refer_head_mapped_string(msgpack_buffer_t* b, size_t length)
 {
     size_t offset = b->read_buffer - b->head->first;
@@ -442,7 +433,7 @@ static inline VALUE msgpack_buffer_read_top_as_string(msgpack_buffer_t* b, size_
             b->head->mapped_string != NO_MAPPED_STRING &&
             length >= b->read_reference_threshold) {
         VALUE result = _msgpack_buffer_refer_head_mapped_string(b, length);
-        if (utf8) msgpack_string_set_utf8(result);
+        if (utf8) rb_enc_associate_index(result, msgpack_rb_encindex_utf8);
         _msgpack_buffer_consumed(b, length);
         return result;
     }
