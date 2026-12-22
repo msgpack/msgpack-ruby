@@ -359,7 +359,7 @@ static int read_raw_body_cont(msgpack_unpacker_t* uk)
 
     int ret;
     if(uk->reading_raw_type == RAW_TYPE_STRING) {
-        ENCODING_SET(uk->reading_raw, msgpack_rb_encindex_utf8);
+        rb_enc_associate_index(uk->reading_raw, msgpack_rb_encindex_utf8);
         ret = object_complete(uk, uk->reading_raw);
     } else if (uk->reading_raw_type == RAW_TYPE_BINARY) {
         ret = object_complete(uk, uk->reading_raw);
