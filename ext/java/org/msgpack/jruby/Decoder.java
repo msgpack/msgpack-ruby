@@ -47,6 +47,7 @@ public class Decoder implements Iterator<IRubyObject> {
   private boolean freeze;
   private boolean allowUnknownExt;
   private int depth;
+  private long claimed;
 
   public Decoder(Ruby runtime) {
     this(runtime, null, new byte[] {}, 0, 0, false, false, false);
@@ -159,13 +160,24 @@ public class Decoder implements Iterator<IRubyObject> {
   }
 
   private IRubyObject consumeArrayBody(int size) {
-    // Nested arrays each preallocate at once, so remaining() alone doesn't bound the total.
-    int preallocatedSize = Math.min(size, Math.min(buffer.remaining(), MAX_PREALLOCATED_SIZE));
+    // Each element the enclosing containers still expect needs at least one more byte,
+    // so only the bytes beyond those can back this preallocation.
+    long available = Math.max(0, buffer.remaining() - claimed);
+    int preallocatedSize = (int) Math.min(size, Math.min(available, MAX_PREALLOCATED_SIZE));
     RubyArray array = runtime.newArray(preallocatedSize);
     for (int i = 0; i < size; i++) {
-      array.push(next());
+      array.push(nextClaiming(size - i - 1));
     }
     return array;
+  }
+
+  private IRubyObject nextClaiming(long others) {
+    claimed += others;
+    try {
+      return next();
+    } finally {
+      claimed -= others;
+    }
   }
 
   private IRubyObject consumeHash(int size) {
@@ -180,7 +192,8 @@ public class Decoder implements Iterator<IRubyObject> {
   private IRubyObject consumeHashBody(int size) {
     RubyHash hash = RubyHash.newHash(runtime);
     for (int i = 0; i < size; i++) {
-      IRubyObject key = next();
+      long others = 2L * (size - i) - 1;
+      IRubyObject key = nextClaiming(others);
       if (key instanceof RubyString) {
         if (this.symbolizeKeys) {
           key = ((RubyString) key).intern();
@@ -189,7 +202,7 @@ public class Decoder implements Iterator<IRubyObject> {
         }
       }
 
-      hash.fastASet(key, next());
+      hash.fastASet(key, nextClaiming(others - 1));
     }
     return hash;
   }

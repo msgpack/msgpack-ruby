@@ -167,5 +167,39 @@ describe Unpacker do
     unpacker.buffer.to_a.size.should < 10
     unpacker.read.should == Array.new(1_000) { |i| i }
   end
-end
 
+  it 'does not reserve more memory for more nested headers' do
+    skip "ObjectSpace.reachable_objects_from needs CRuby" unless RUBY_ENGINE == 'ruby'
+
+    padding = "\x01" * 70_000
+    [["\xdc\xff\xff", Array], ["\xde\xff\xff\x01", Hash]].each do |header, type|
+      reserved = lambda do |depth|
+        unpacker = Unpacker.new
+        unpacker.feed(header * depth + padding)
+        expect { unpacker.read }.to raise_error(EOFError)
+
+        # The containers that are not complete are only referenced by the unpacker's stack.
+        containers = ObjectSpace.reachable_objects_from(unpacker).grep(type)
+        containers.size.should be >= depth - 1
+        empty = ObjectSpace.memsize_of(type.new)
+        containers.sum { |container| ObjectSpace.memsize_of(container) - empty }
+      end
+
+      reserved.call(100).should <= reserved.call(3) * 1.5
+    end
+  end
+
+  it 'does not reserve extra memory for a complete array in nested containers' do
+    skip "ObjectSpace.memsize_of needs CRuby" unless RUBY_ENGINE == 'ruby'
+
+    array = Array.new(16_384, 1)
+    size = ObjectSpace.memsize_of(unpacker.feed(array.to_msgpack).read)
+
+    12.times do
+      array = [array, *Array.new(100, 0)]
+      nested = unpacker.feed(array.to_msgpack).read
+      nested = nested.first while nested.first.is_a?(Array)
+      ObjectSpace.memsize_of(nested).should == size
+    end
+  end
+end
