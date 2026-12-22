@@ -176,10 +176,13 @@ static VALUE Packer_write_bin(VALUE self, VALUE obj)
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_STRING);
 
-    VALUE enc = rb_enc_from_encoding(rb_ascii8bit_encoding());
-    obj = rb_str_encode(obj, enc, 0, Qnil);
-
-    msgpack_packer_write_string_value(pk, obj);
+    unsigned int len = msgpack_packer_string_length(obj);
+    if(RB_UNLIKELY(pk->compatibility_mode)) {
+        msgpack_packer_write_raw_header(pk, len);
+    } else {
+        msgpack_packer_write_bin_header(pk, len);
+    }
+    msgpack_buffer_append_string(PACKER_BUFFER_(pk), obj);
     return self;
 }
 
