@@ -190,24 +190,32 @@ void MessagePack_Buffer_set_options(msgpack_buffer_t* b, VALUE io, VALUE options
     b->io_partial_read_method = get_partial_read_method(io);
     b->io_write_all_method = get_write_all_method(io);
 
+    size_t read_reference_threshold = MSGPACK_BUFFER_STRING_READ_REFERENCE_DEFAULT;
+    size_t write_reference_threshold = MSGPACK_BUFFER_STRING_WRITE_REFERENCE_DEFAULT;
+    size_t io_buffer_size = MSGPACK_BUFFER_IO_BUFFER_SIZE_DEFAULT;
+
     if(options != Qnil) {
         VALUE v;
 
         v = rb_hash_aref(options, sym_read_reference_threshold);
         if(v != Qnil) {
-            msgpack_buffer_set_read_reference_threshold(b, NUM2SIZET(v));
+            read_reference_threshold = NUM2SIZET(v);
         }
 
         v = rb_hash_aref(options, sym_write_reference_threshold);
         if(v != Qnil) {
-            msgpack_buffer_set_write_reference_threshold(b, NUM2SIZET(v));
+            write_reference_threshold = NUM2SIZET(v);
         }
 
         v = rb_hash_aref(options, sym_io_buffer_size);
         if(v != Qnil) {
-            msgpack_buffer_set_io_buffer_size(b, NUM2SIZET(v));
+            io_buffer_size = NUM2SIZET(v);
         }
     }
+
+    msgpack_buffer_set_read_reference_threshold(b, read_reference_threshold);
+    msgpack_buffer_set_write_reference_threshold(b, write_reference_threshold);
+    msgpack_buffer_set_io_buffer_size(b, io_buffer_size);
 }
 
 VALUE MessagePack_Buffer_wrap(msgpack_buffer_t* b, VALUE owner)
@@ -244,6 +252,7 @@ static VALUE Buffer_initialize(int argc, VALUE* argv, VALUE self)
         rb_raise(rb_eArgError, "wrong number of arguments (%d for 0..1)", argc);
     }
 
+    rb_check_frozen(self);
     msgpack_buffer_t *b = MessagePack_Buffer_get(self);
 
     MessagePack_Buffer_set_options(b, io, options);

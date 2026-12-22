@@ -96,12 +96,7 @@ static VALUE Factory_alloc(VALUE klass)
 
 static VALUE Factory_initialize(int argc, VALUE* argv, VALUE self)
 {
-    msgpack_factory_t *fc = Factory_get(self);
-
-    msgpack_packer_ext_registry_init(self, &fc->pkrg);
-    // fc->ukrg is lazily initialized
-
-    fc->has_symbol_ext_type = false;
+    rb_check_frozen(self);
 
     switch (argc) {
     case 0:

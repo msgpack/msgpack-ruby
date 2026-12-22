@@ -104,19 +104,11 @@ VALUE MessagePack_Packer_initialize(int argc, VALUE* argv, VALUE self)
         Check_Type(options, T_HASH);
     }
 
+    rb_check_frozen(self);
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
 
-    msgpack_packer_ext_registry_init(self, &pk->ext_registry);
-    pk->buffer_ref = MessagePack_Buffer_wrap(PACKER_BUFFER_(pk), self);
-
     MessagePack_Buffer_set_options(PACKER_BUFFER_(pk), io, options);
-
-    if(options != Qnil) {
-        VALUE v;
-
-        v = rb_hash_aref(options, sym_compatibility_mode);
-        msgpack_packer_set_compat(pk, RTEST(v));
-    }
+    msgpack_packer_set_compat(pk, options != Qnil && RTEST(rb_hash_aref(options, sym_compatibility_mode)));
 
     return self;
 }
