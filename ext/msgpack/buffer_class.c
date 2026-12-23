@@ -37,22 +37,26 @@ static VALUE sym_io_buffer_size;
 
 typedef struct msgpack_held_buffer_t msgpack_held_buffer_t;
 struct msgpack_held_buffer_t {
-    size_t size;
-    VALUE mapped_strings[];
+    const msgpack_buffer_chunk_t* head;  /* NULL after MessagePack_Buffer_release */
+    const msgpack_buffer_chunk_t* tail;  /* only compared, the packer reuses this chunk */
+    VALUE tail_mapped_string;
 };
 
 static void HeldBuffer_mark(void *data)
 {
     msgpack_held_buffer_t* held_buffer = (msgpack_held_buffer_t*)data;
-    for (size_t index = 0; index < held_buffer->size; index++) {
-        rb_gc_mark(held_buffer->mapped_strings[index]);
+    if (held_buffer->head == NULL) {
+        return;
     }
+    for (const msgpack_buffer_chunk_t* c = held_buffer->head; c != held_buffer->tail; c = c->next) {
+        rb_gc_mark(c->mapped_string);
+    }
+    rb_gc_mark(held_buffer->tail_mapped_string);
 }
 
 static size_t HeldBuffer_memsize(const void *data)
 {
-    const msgpack_held_buffer_t* held_buffer = (msgpack_held_buffer_t*)data;
-    return sizeof(size_t) + sizeof(VALUE) * held_buffer->size;
+    return sizeof(msgpack_held_buffer_t);
 }
 
 static const rb_data_type_t held_buffer_data_type = {
@@ -65,41 +69,29 @@ static const rb_data_type_t held_buffer_data_type = {
     .flags = RUBY_TYPED_FREE_IMMEDIATELY
 };
 
-VALUE MessagePack_Buffer_hold(msgpack_buffer_t* buffer)
+VALUE MessagePack_Buffer_hold(const msgpack_buffer_t* buffer)
 {
-    size_t mapped_strings_count = 0;
-    msgpack_buffer_chunk_t* c = buffer->head;
-    while (c != &buffer->tail) {
-        if (c->mapped_string != NO_MAPPED_STRING) {
-            mapped_strings_count++;
-        }
-        c = c->next;
-    }
-    if (c->mapped_string != NO_MAPPED_STRING) {
-        mapped_strings_count++;
-    }
-
-    if (mapped_strings_count == 0) {
+    if (!buffer->has_mapped_string) {
         return Qnil;
     }
 
-    msgpack_held_buffer_t* held_buffer = xmalloc(sizeof(msgpack_held_buffer_t) + mapped_strings_count * sizeof(VALUE));
+    msgpack_held_buffer_t* held_buffer;
+    VALUE held_buffer_value = TypedData_Make_Struct(cMessagePack_HeldBuffer, msgpack_held_buffer_t, &held_buffer_data_type, held_buffer);
+    held_buffer->head = buffer->head;
+    held_buffer->tail = &buffer->tail;
+    held_buffer->tail_mapped_string = buffer->tail.mapped_string;
+    return held_buffer_value;
+}
 
-    c = buffer->head;
-    mapped_strings_count = 0;
-    while (c != &buffer->tail) {
-        if (c->mapped_string != NO_MAPPED_STRING) {
-            held_buffer->mapped_strings[mapped_strings_count] = c->mapped_string;
-            mapped_strings_count++;
-        }
-        c = c->next;
+void MessagePack_Buffer_release(VALUE held_buffer_value)
+{
+    if (held_buffer_value == Qnil) {
+        return;
     }
-    if (c->mapped_string != NO_MAPPED_STRING) {
-        held_buffer->mapped_strings[mapped_strings_count] = c->mapped_string;
-        mapped_strings_count++;
-    }
-    held_buffer->size = mapped_strings_count;
-    return TypedData_Wrap_Struct(cMessagePack_HeldBuffer, &held_buffer_data_type, held_buffer);
+
+    msgpack_held_buffer_t* held_buffer;
+    TypedData_Get_Struct(held_buffer_value, msgpack_held_buffer_t, &held_buffer_data_type, held_buffer);
+    held_buffer->head = NULL;
 }
 
 
@@ -190,24 +182,32 @@ void MessagePack_Buffer_set_options(msgpack_buffer_t* b, VALUE io, VALUE options
     b->io_partial_read_method = get_partial_read_method(io);
     b->io_write_all_method = get_write_all_method(io);
 
+    size_t read_reference_threshold = MSGPACK_BUFFER_STRING_READ_REFERENCE_DEFAULT;
+    size_t write_reference_threshold = MSGPACK_BUFFER_STRING_WRITE_REFERENCE_DEFAULT;
+    size_t io_buffer_size = MSGPACK_BUFFER_IO_BUFFER_SIZE_DEFAULT;
+
     if(options != Qnil) {
         VALUE v;
 
         v = rb_hash_aref(options, sym_read_reference_threshold);
         if(v != Qnil) {
-            msgpack_buffer_set_read_reference_threshold(b, NUM2SIZET(v));
+            read_reference_threshold = NUM2SIZET(v);
         }
 
         v = rb_hash_aref(options, sym_write_reference_threshold);
         if(v != Qnil) {
-            msgpack_buffer_set_write_reference_threshold(b, NUM2SIZET(v));
+            write_reference_threshold = NUM2SIZET(v);
         }
 
         v = rb_hash_aref(options, sym_io_buffer_size);
         if(v != Qnil) {
-            msgpack_buffer_set_io_buffer_size(b, NUM2SIZET(v));
+            io_buffer_size = NUM2SIZET(v);
         }
     }
+
+    msgpack_buffer_set_read_reference_threshold(b, read_reference_threshold);
+    msgpack_buffer_set_write_reference_threshold(b, write_reference_threshold);
+    msgpack_buffer_set_io_buffer_size(b, io_buffer_size);
 }
 
 VALUE MessagePack_Buffer_wrap(msgpack_buffer_t* b, VALUE owner)
@@ -244,6 +244,7 @@ static VALUE Buffer_initialize(int argc, VALUE* argv, VALUE self)
         rb_raise(rb_eArgError, "wrong number of arguments (%d for 0..1)", argc);
     }
 
+    rb_check_frozen(self);
     msgpack_buffer_t *b = MessagePack_Buffer_get(self);
 
     MessagePack_Buffer_set_options(b, io, options);
@@ -392,11 +393,22 @@ static inline VALUE read_all(msgpack_buffer_t* b, VALUE out)
     return out;
 }
 
+static unsigned long length_arg(VALUE n)
+{
+    long length = NUM2LONG(n);
+
+    if(length < 0) {
+        rb_raise(rb_eArgError, "negative length %ld given", length);
+    }
+
+    return length;
+}
+
 static VALUE Buffer_skip(VALUE self, VALUE sn)
 {
     msgpack_buffer_t *b = MessagePack_Buffer_get(self);
 
-    unsigned long n = FIX2ULONG(sn);
+    unsigned long n = length_arg(sn);
 
     /* do nothing */
     if(n == 0) {
@@ -411,7 +423,7 @@ static VALUE Buffer_skip_all(VALUE self, VALUE sn)
 {
     msgpack_buffer_t *b = MessagePack_Buffer_get(self);
 
-    unsigned long n = FIX2ULONG(sn);
+    unsigned long n = length_arg(sn);
 
     /* do nothing */
     if(n == 0) {
@@ -438,7 +450,7 @@ static VALUE Buffer_read_all(int argc, VALUE* argv, VALUE self)
         out = argv[1];
         /* pass through */
     case 1:
-        n = FIX2ULONG(argv[0]);
+        n = length_arg(argv[0]);
         break;
     case 0:
         all = true;
@@ -484,7 +496,12 @@ static VALUE Buffer_read(int argc, VALUE* argv, VALUE self)
         out = argv[1];
         /* pass through */
     case 1:
-        n = FIX2ULONG(argv[0]);
+        /* like IO#read, a nil length reads everything */
+        if(NIL_P(argv[0])) {
+            all = true;
+        } else {
+            n = length_arg(argv[0]);
+        }
         break;
     case 0:
         all = true;
@@ -510,7 +527,7 @@ static VALUE Buffer_read(int argc, VALUE* argv, VALUE self)
     }
 
     if(!msgpack_buffer_has_io(b) && out == Qnil &&
-            msgpack_buffer_all_readable_size(b) <= n) {
+            msgpack_buffer_readable_size_until(b, n + 1) <= n) {
         /* same as to_s && clear; optimize */
         VALUE str = msgpack_buffer_all_as_string(b);
         msgpack_buffer_clear(b);

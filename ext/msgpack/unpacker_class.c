@@ -120,27 +120,16 @@ VALUE MessagePack_Unpacker_initialize(int argc, VALUE* argv, VALUE self)
         rb_raise(rb_eArgError, "wrong number of arguments (%d for 0..2)", argc);
     }
 
+    rb_check_frozen(self);
     msgpack_unpacker_t *uk = MessagePack_Unpacker_get(self);
-
-    uk->buffer_ref = Qnil;
 
     MessagePack_Buffer_set_options(UNPACKER_BUFFER_(uk), io, options);
 
-    if(options != Qnil) {
-        VALUE v;
-
-        v = rb_hash_aref(options, sym_key_cache);
-        msgpack_unpacker_set_key_cache(uk, RTEST(v));
-
-        v = rb_hash_aref(options, sym_symbolize_keys);
-        msgpack_unpacker_set_symbolized_keys(uk, RTEST(v));
-
-        v = rb_hash_aref(options, sym_freeze);
-        msgpack_unpacker_set_freeze(uk, RTEST(v));
-
-        v = rb_hash_aref(options, sym_allow_unknown_ext);
-        msgpack_unpacker_set_allow_unknown_ext(uk, RTEST(v));
-    }
+    bool has_options = options != Qnil;
+    msgpack_unpacker_set_key_cache(uk, has_options && RTEST(rb_hash_aref(options, sym_key_cache)));
+    msgpack_unpacker_set_symbolized_keys(uk, has_options && RTEST(rb_hash_aref(options, sym_symbolize_keys)));
+    msgpack_unpacker_set_freeze(uk, has_options && RTEST(rb_hash_aref(options, sym_freeze)));
+    msgpack_unpacker_set_allow_unknown_ext(uk, has_options && RTEST(rb_hash_aref(options, sym_allow_unknown_ext)));
 
     return self;
 }
@@ -165,7 +154,10 @@ static VALUE Unpacker_allow_unknown_ext_p(VALUE self)
 
 NORETURN(static void raise_unpacker_error(msgpack_unpacker_t *uk, int r))
 {
-    msgpack_unpacker_stack_rewind(uk);
+    if(r != PRIMITIVE_EOF) {
+        // We keep the stack on EOF as the parsing may be resumed.
+        msgpack_unpacker_stack_rewind(uk);
+    }
     switch(r) {
     case PRIMITIVE_EOF:
         rb_raise(rb_eEOFError, "end of buffer reached");

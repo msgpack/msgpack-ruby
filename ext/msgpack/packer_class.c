@@ -104,19 +104,11 @@ VALUE MessagePack_Packer_initialize(int argc, VALUE* argv, VALUE self)
         Check_Type(options, T_HASH);
     }
 
+    rb_check_frozen(self);
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
 
-    msgpack_packer_ext_registry_init(self, &pk->ext_registry);
-    pk->buffer_ref = MessagePack_Buffer_wrap(PACKER_BUFFER_(pk), self);
-
     MessagePack_Buffer_set_options(PACKER_BUFFER_(pk), io, options);
-
-    if(options != Qnil) {
-        VALUE v;
-
-        v = rb_hash_aref(options, sym_compatibility_mode);
-        msgpack_packer_set_compat(pk, RTEST(v));
-    }
+    msgpack_packer_set_compat(pk, options != Qnil && RTEST(rb_hash_aref(options, sym_compatibility_mode)));
 
     return self;
 }
@@ -254,15 +246,23 @@ static VALUE Packer_write_string(VALUE self, VALUE obj)
     return self;
 }
 
+static void packer_write_bin_value(msgpack_packer_t* pk, VALUE obj)
+{
+    unsigned int len = msgpack_packer_string_length(obj);
+    if(RB_UNLIKELY(pk->compatibility_mode)) {
+        msgpack_packer_write_raw_header(pk, len);
+    } else {
+        msgpack_packer_write_bin_header(pk, len);
+    }
+    msgpack_buffer_append_string(PACKER_BUFFER_(pk), obj);
+}
+
 static VALUE Packer_write_bin(VALUE self, VALUE obj)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
     Check_Type(obj, T_STRING);
 
-    VALUE enc = rb_enc_from_encoding(rb_ascii8bit_encoding());
-    obj = rb_str_encode(obj, enc, 0, Qnil);
-
-    packer_write_scalar(pk, msgpack_packer_write_string_value, obj);
+    packer_write_scalar(pk, packer_write_bin_value, obj);
     return self;
 }
 
@@ -324,24 +324,36 @@ static VALUE Packer_write_extension(VALUE self, VALUE obj)
     return self;
 }
 
+static unsigned int Packer_header_size(VALUE n)
+{
+    long long size = NUM2LL(n);
+    if(size < 0) {
+        rb_raise(rb_eRangeError, "integer %lld too small to convert to `unsigned int'", size);
+    }
+    if(size > UINT_MAX) {
+        rb_raise(rb_eRangeError, "integer %lld too big to convert to `unsigned int'", size);
+    }
+    return (unsigned int)size;
+}
+
 static VALUE Packer_write_array_header(VALUE self, VALUE n)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_array_header(pk, NUM2UINT(n));
+    msgpack_packer_write_array_header(pk, Packer_header_size(n));
     return self;
 }
 
 static VALUE Packer_write_map_header(VALUE self, VALUE n)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_map_header(pk, NUM2UINT(n));
+    msgpack_packer_write_map_header(pk, Packer_header_size(n));
     return self;
 }
 
 static VALUE Packer_write_bin_header(VALUE self, VALUE n)
 {
     msgpack_packer_t *pk = MessagePack_Packer_get(self);
-    msgpack_packer_write_bin_header(pk, NUM2UINT(n));
+    msgpack_packer_write_bin_header(pk, Packer_header_size(n));
     return self;
 }
 

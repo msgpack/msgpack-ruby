@@ -76,11 +76,21 @@ static inline VALUE rb_hash_new_capa_inline(long capa)
 
 static inline int16_t initial_buffer_size(msgpack_unpacker_t* uk, long count, size_t bytes_per_element)
 {
-    size_t available = msgpack_buffer_all_readable_size(UNPACKER_BUFFER_(uk)) / bytes_per_element;
-    if((size_t)count > available) {
-        count = (long)available;
+    if((size_t)count > (size_t)INITIAL_BUFFER_CAPACITY_MAX) {
+        count = INITIAL_BUFFER_CAPACITY_MAX;
     }
-    return (count > INITIAL_BUFFER_CAPACITY_MAX) ? INITIAL_BUFFER_CAPACITY_MAX : count;
+
+    /* Each element the enclosing containers still expect, besides the one being
+     * read, needs at least one more byte. Without counting them, every nested
+     * header could reserve against the same buffered bytes. */
+    size_t claimed = 0;
+    for(size_t i = 0; i < uk->stack.depth; i++) {
+        claimed += uk->stack.data[i].count - 1;
+    }
+
+    size_t readable = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), claimed + count * bytes_per_element);
+    size_t available = readable > claimed ? (readable - claimed) / bytes_per_element : 0;
+    return ((size_t)count > available) ? (int16_t)available : (int16_t)count;
 }
 
 void msgpack_unpacker_static_init(void)
@@ -343,7 +353,7 @@ static int read_raw_body_cont(msgpack_unpacker_t* uk)
     size_t length = uk->reading_raw_remaining;
 
     if(uk->reading_raw == Qnil) {
-        size_t buffered_size = msgpack_buffer_all_readable_size(UNPACKER_BUFFER_(uk));
+        size_t buffered_size = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), length);
         uk->reading_raw = rb_str_buf_new(length > buffered_size ? buffered_size : length);
     }
 
@@ -359,7 +369,7 @@ static int read_raw_body_cont(msgpack_unpacker_t* uk)
 
     int ret;
     if(uk->reading_raw_type == RAW_TYPE_STRING) {
-        ENCODING_SET(uk->reading_raw, msgpack_rb_encindex_utf8);
+        rb_enc_associate_index(uk->reading_raw, msgpack_rb_encindex_utf8);
         ret = object_complete(uk, uk->reading_raw);
     } else if (uk->reading_raw_type == RAW_TYPE_BINARY) {
         ret = object_complete(uk, uk->reading_raw);
@@ -885,7 +895,9 @@ int msgpack_unpacker_skip(msgpack_unpacker_t* uk, size_t target_stack_depth)
     while(true) {
         int r = read_primitive(uk);
         if(r < 0) {
-            STACK_FREE(uk);
+            if (r != PRIMITIVE_EOF) {
+                STACK_FREE(uk);
+            }
             return r;
         }
         if(r == PRIMITIVE_CONTAINER_START) {

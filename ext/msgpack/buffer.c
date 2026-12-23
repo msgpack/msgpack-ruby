@@ -103,6 +103,9 @@ size_t msgpack_buffer_memsize(const msgpack_buffer_t* b)
         memsize += sizeof(msgpack_buffer_chunk_t);
         if(c->mapped_string != NO_MAPPED_STRING) {
             memsize += (c->last - c->first);
+        } else if(c->mem != NULL && !c->rmem) {
+            char* end = (c == &b->tail) ? b->tail_buffer_end : c->last;
+            memsize += (end - c->first);
         }
         c = c->next;
     }
@@ -148,6 +151,8 @@ static bool _msgpack_buffer_shift_one_chunk(msgpack_buffer_t* b)
         b->rmem_end = NULL;
         b->rmem_last = NULL;
         b->rmem_owner = NULL;
+        b->tail.mapped_string = NO_MAPPED_STRING;
+        b->has_mapped_string = false;
         return false;
     }
 
@@ -298,23 +303,16 @@ size_t msgpack_buffer_read_nonblock(msgpack_buffer_t* b, char* buffer, size_t le
     }
 }
 
-size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b)
+size_t msgpack_buffer_readable_size_until(const msgpack_buffer_t* b, size_t enough)
 {
     size_t sz = msgpack_buffer_top_readable_size(b);
+    const msgpack_buffer_chunk_t* c = b->head;
 
-    if(b->head == &b->tail) {
-        return sz;
-    }
-
-    msgpack_buffer_chunk_t* c = b->head->next;
-
-    while(true) {
-        sz += c->last - c->first;
-        if(c == &b->tail) {
-            return sz;
-        }
+    while(sz < enough && c != &b->tail) {
         c = c->next;
+        sz += c->last - c->first;
     }
+    return sz;
 }
 
 bool _msgpack_buffer_read_all2(msgpack_buffer_t* b, char* buffer, size_t length)
@@ -355,27 +353,24 @@ static inline void _msgpack_buffer_transfer_rmem_owner(msgpack_buffer_t* b, msgp
 
 static inline void _msgpack_buffer_add_new_chunk(msgpack_buffer_t* b)
 {
-    if(b->head == &b->tail) {
-        if(b->tail.first == NULL) {
-            /* empty buffer */
-            return;
-        }
+    if(b->tail.first == NULL) {
+        /* empty tail */
+        return;
+    }
 
+    if(b->head == &b->tail) {
         msgpack_buffer_chunk_t* nc = _msgpack_buffer_alloc_new_chunk(b);
 
         *nc = b->tail;
         _msgpack_buffer_transfer_rmem_owner(b, nc);
         b->head = nc;
+        b->before_tail = nc;
         nc->next = &b->tail;
 
     } else {
-        /* search node before tail */
-        msgpack_buffer_chunk_t* before_tail = b->head;
-        while(before_tail->next != &b->tail) {
-            before_tail = before_tail->next;
-        }
-
+        msgpack_buffer_chunk_t* before_tail = b->before_tail;
         msgpack_buffer_chunk_t* nc = _msgpack_buffer_alloc_new_chunk(b);
+        b->before_tail = nc;
 
         if(b->rmem_last == b->tail_buffer_end) {
             /* reuse unused rmem space */
@@ -389,6 +384,14 @@ static inline void _msgpack_buffer_add_new_chunk(msgpack_buffer_t* b)
         before_tail->next = nc;
         nc->next = &b->tail;
     }
+
+    /* nc owns the memory now. The caller may fail to allocate new memory for the
+     * tail, and both would release the same memory if the tail kept pointing to it. */
+    b->tail.first = NULL;
+    b->tail.last = NULL;
+    b->tail.mem = NULL;
+    b->tail.mapped_string = NO_MAPPED_STRING;
+    b->tail_buffer_end = NULL;
 }
 
 static inline void _msgpack_buffer_append_reference(msgpack_buffer_t* b, VALUE string)
@@ -411,6 +414,7 @@ static inline void _msgpack_buffer_append_reference(msgpack_buffer_t* b, VALUE s
     b->tail.last = (char*) data + length;
     b->tail.mapped_string = mapped_string;
     b->tail.mem = NULL;
+    b->has_mapped_string = true;
 
     /* msgpack_buffer_writable_size should return 0 for mapped chunk */
     b->tail_buffer_end = b->tail.last;
@@ -429,6 +433,7 @@ void _msgpack_buffer_append_long_string(msgpack_buffer_t* b, VALUE string)
             rb_funcall(b->io, b->io_write_all_method, 1, string);
         } else {
             msgpack_buffer_append(b, RSTRING_PTR(string), RSTRING_LEN(string));
+            RB_GC_GUARD(string);
         }
     } else {
        _msgpack_buffer_append_reference(b, string);
@@ -522,7 +527,7 @@ void _msgpack_buffer_expand(msgpack_buffer_t* b, const char* data, size_t length
     size_t capacity = b->tail.last - b->tail.first;
 
     /* can't realloc mapped chunk or rmem page */
-    if(b->tail.mapped_string != NO_MAPPED_STRING || capacity <= MSGPACK_RMEM_PAGE_SIZE) {
+    if(b->tail.first == NULL || b->tail.mapped_string != NO_MAPPED_STRING || b->tail.rmem) {
         /* allocate new chunk */
         _msgpack_buffer_add_new_chunk(b);
 
@@ -548,8 +553,28 @@ void _msgpack_buffer_expand(msgpack_buffer_t* b, const char* data, size_t length
     } else {
         /* realloc malloc()ed chunk or NULL */
         size_t tail_filled = b->tail.last - b->tail.first;
-        char* mem = _msgpack_buffer_chunk_realloc(b, &b->tail,
-                b->tail.first, tail_filled+length, &capacity);
+        size_t read_offset = 0;
+        char* mem = b->tail.first;
+
+        /* consider read_buffer */
+        if(b->head == &b->tail) {
+            read_offset = b->read_buffer - b->tail.first;
+            size_t unread = tail_filled - read_offset;
+            /* Without this, a chunk that is never read to its very end keeps every
+             * byte it ever held. Moving at most as much as was read since the last
+             * move keeps the cost linear. */
+            if(read_offset >= unread) {
+                memmove(mem, b->read_buffer, unread);
+                tail_filled = unread;
+                read_offset = 0;
+                capacity = b->tail_buffer_end - mem;
+            }
+        }
+
+        if(capacity < tail_filled + length) {
+            mem = _msgpack_buffer_chunk_realloc(b, &b->tail,
+                    mem, tail_filled+length, &capacity);
+        }
 
         char* last = mem + tail_filled;
         if(data != NULL) {
@@ -557,9 +582,7 @@ void _msgpack_buffer_expand(msgpack_buffer_t* b, const char* data, size_t length
             last += length;
         }
 
-        /* consider read_buffer */
         if(b->head == &b->tail) {
-            size_t read_offset = b->read_buffer - b->head->first;
             b->read_buffer = mem + read_offset;
         }
 
@@ -754,6 +777,13 @@ size_t _msgpack_buffer_skip_from_io(msgpack_buffer_t* b, size_t length)
 {
     if(b->io_buffer == Qnil) {
         b->io_buffer = rb_str_buf_new(0);
+    }
+
+    /* a shorter read would discard the rest of a UDP datagram */
+    size_t min_read = 64 * 1024;
+    size_t max = b->io_buffer_size > min_read ? b->io_buffer_size : min_read;
+    if(length > max) {
+        length = max;
     }
 
     VALUE ret = rb_funcall(b->io, b->io_partial_read_method, 2, SIZET2NUM(length), b->io_buffer);

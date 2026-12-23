@@ -22,7 +22,6 @@ import org.jruby.util.ByteList;
 import org.jruby.util.TypeConverter;
 import org.msgpack.jruby.ExtensionValue;
 
-import org.jcodings.Encoding;
 
 import static org.jruby.runtime.Visibility.PRIVATE;
 
@@ -34,7 +33,6 @@ public class Packer extends RubyObject {
   private transient Encoder encoder;
   private boolean hasSymbolExtType;
   private boolean hasBigintExtType;
-  private transient Encoding binaryEncoding;
 
   public Packer(Ruby runtime, RubyClass type, ExtensionRegistry registry, boolean hasSymbolExtType, boolean hasBigintExtType) {
     super(runtime, type);
@@ -74,7 +72,6 @@ public class Packer extends RubyObject {
     this.encoder = new Encoder(runtime, this, compatibilityMode, registry, hasSymbolExtType, hasBigintExtType);
     this.buffer = new Buffer(runtime, runtime.getModule("MessagePack").getClass("Buffer"));
     this.buffer.initialize(ctx, args);
-    this.binaryEncoding = runtime.getEncodingService().getAscii8bitEncoding();
     return this;
   }
 
@@ -159,8 +156,8 @@ public class Packer extends RubyObject {
   @JRubyMethod(name = "write_bin")
   public IRubyObject writeBin(ThreadContext ctx, IRubyObject obj) {
     checkType(ctx, obj, org.jruby.RubyString.class);
-    obj = ((org.jruby.RubyString) obj).encode(ctx, ctx.runtime.getEncodingService().getEncoding(binaryEncoding));
-    return write(ctx, obj);
+    buffer.write(ctx, encoder.encodeBin((org.jruby.RubyString) obj));
+    return this;
   }
 
   @JRubyMethod(name = "write_hash")
@@ -217,24 +214,32 @@ public class Packer extends RubyObject {
     return this;
   }
 
+  private int headerSize(ThreadContext ctx, IRubyObject size) {
+    long s = size.convertToInteger().getLongValue();
+    if (s < 0) {
+      throw ctx.runtime.newRangeError("integer " + s + " too small to convert to `unsigned int'");
+    }
+    if (s > Integer.MAX_VALUE) {
+      throw ctx.runtime.newRangeError("integer " + s + " too big to convert to `int'");
+    }
+    return (int) s;
+  }
+
   @JRubyMethod(name = "write_array_header")
   public IRubyObject writeArrayHeader(ThreadContext ctx, IRubyObject size) {
-    int s = (int) size.convertToInteger().getLongValue();
-    buffer.write(ctx, encoder.encodeArrayHeader(s));
+    buffer.write(ctx, encoder.encodeArrayHeader(headerSize(ctx, size)));
     return this;
   }
 
   @JRubyMethod(name = "write_map_header")
   public IRubyObject writeMapHeader(ThreadContext ctx, IRubyObject size) {
-    int s = (int) size.convertToInteger().getLongValue();
-    buffer.write(ctx, encoder.encodeMapHeader(s));
+    buffer.write(ctx, encoder.encodeMapHeader(headerSize(ctx, size)));
     return this;
   }
 
   @JRubyMethod(name = "write_bin_header")
   public IRubyObject writeBinHeader(ThreadContext ctx, IRubyObject size) {
-    int s = (int) size.convertToInteger().getLongValue();
-    buffer.write(ctx, encoder.encodeBinHeader(s));
+    buffer.write(ctx, encoder.encodeBinHeader(headerSize(ctx, size)));
     return this;
   }
 

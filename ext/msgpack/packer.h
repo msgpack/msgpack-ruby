@@ -351,9 +351,18 @@ static inline void msgpack_packer_write_map_header(msgpack_packer_t* pk, unsigne
     }
 }
 
+static inline unsigned int msgpack_packer_string_length(VALUE v)
+{
+    unsigned long len = RSTRING_LEN(v);
+    if(RB_UNLIKELY(len > UINT32_MAX)) {
+        rb_raise(rb_eArgError, "size of string is too long to pack: %lu bytes should be <= %u", len, UINT32_MAX);
+    }
+    return (unsigned int)len;
+}
+
 static inline void msgpack_packer_write_ext(msgpack_packer_t* pk, int ext_type, VALUE payload)
 {
-    unsigned long len = RSTRING_LEN(payload);
+    unsigned int len = msgpack_packer_string_length(payload);
     switch (len) {
     case 1:
         msgpack_buffer_ensure_writable(PACKER_BUFFER_(pk), 2);
@@ -409,14 +418,10 @@ static inline bool msgpack_packer_is_utf8_compat_string(VALUE v, int encindex)
 
 static inline void msgpack_packer_write_string_value(msgpack_packer_t* pk, VALUE v)
 {
-    long len = RSTRING_LEN(v);
-
-    if(RB_UNLIKELY(len > 0xffffffffL)) {
-        rb_raise(rb_eArgError, "size of string is too long to pack: %lu bytes should be <= %ld", len, 0xffffffffL);
-    }
+    unsigned int len = msgpack_packer_string_length(v);
 
     if (RB_UNLIKELY(pk->compatibility_mode)) {
-        msgpack_packer_write_raw_header(pk, (unsigned int)len);
+        msgpack_packer_write_raw_header(pk, len);
         msgpack_buffer_append_string(PACKER_BUFFER_(pk), v);
         return;
     }
@@ -424,7 +429,7 @@ static inline void msgpack_packer_write_string_value(msgpack_packer_t* pk, VALUE
     int encindex = ENCODING_GET_INLINED(v);
     if(msgpack_packer_is_binary(v, encindex)) {
         /* write ASCII-8BIT string using Binary type */
-        msgpack_packer_write_bin_header(pk, (unsigned int)len);
+        msgpack_packer_write_bin_header(pk, len);
         msgpack_buffer_append_string(PACKER_BUFFER_(pk), v);
     } else {
         /* write UTF-8, US-ASCII, or 7bit-safe ascii-compatible string using String type directly */
@@ -433,9 +438,9 @@ static inline void msgpack_packer_write_string_value(msgpack_packer_t* pk, VALUE
             /* transcode other strings to UTF-8 and write using String type */
             VALUE enc = rb_enc_from_encoding(rb_utf8_encoding()); /* rb_enc_from_encoding_index is not extern */
             v = rb_str_encode(v, enc, 0, Qnil);
-            len = RSTRING_LEN(v);
+            len = msgpack_packer_string_length(v);
         }
-        msgpack_packer_write_raw_header(pk, (unsigned int)len);
+        msgpack_packer_write_raw_header(pk, len);
         msgpack_buffer_append_string(PACKER_BUFFER_(pk), v);
     }
 }

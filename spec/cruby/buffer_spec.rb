@@ -590,6 +590,59 @@ describe Buffer do
     expect(ObjectSpace.memsize_of(buffer)).to be == empty_size
   end
 
+  it "doesn't keep bytes already read when it is never fully drained" do
+    skip "JRuby doesn't support ObjectSpace.memsize_of" if IS_JRUBY
+
+    buffer = Buffer.new
+    buffer.write("a" * 5000)
+    data = "b" * 32_768
+    out = +""
+
+    64.times do
+      buffer.write(data)
+      buffer.read(data.bytesize, out)
+    end
+    buffer.size.should == 5000
+    expect(ObjectSpace.memsize_of(buffer)).to be < 256 * 1024
+  end
+
+  it "keeps unread and newly written bytes when moving them to the front of the chunk" do
+    buffer = Buffer.new
+    buffer.write("a" * 5000)
+    buffer.read(4999)
+    buffer.write("b" * 4000)
+    buffer.read(4000)
+    buffer.write("c" * 1000)
+    buffer.to_a.should == ["b" + "c" * 1000]
+  end
+
+  it "rejects lengths that are not non-negative integers" do
+    buffer = Buffer.new
+    buffer << "abc"
+
+    [:skip, :skip_all, :read, :read_all].each do |method|
+      lambda { buffer.public_send(method, -1) }.should raise_error(ArgumentError)
+      lambda { buffer.public_send(method, "1") }.should raise_error(TypeError)
+      lambda { buffer.public_send(method, 1 << 64) }.should raise_error(RangeError)
+    end
+    [:skip, :skip_all, :read_all].each do |method|
+      lambda { buffer.public_send(method, nil) }.should raise_error(TypeError)
+    end
+
+    buffer.read.should == "abc"
+  end
+
+  it "reads everything when #read is given a nil length" do
+    buffer = Buffer.new
+    buffer << "abc"
+    buffer.read(nil).should == "abc"
+
+    buffer << "def"
+    out = +""
+    buffer.read(nil, out).should equal(out)
+    out.should == "def"
+  end
+
   it "doesn't allow #dup or #clone" do
     expect(subject).to_not respond_to :dup
     expect(subject).to_not respond_to :clone
@@ -619,6 +672,65 @@ describe Buffer do
     b2.write(secret)
 
     expect(b1.read_all).to eq(('C' * 128).b)
+  end
+
+  it "stays usable after a write fails to allocate memory" do
+    skip "requires procfs" unless File.readable?("/proc/self/status")
+    skip "allocates memory through the VM" if IS_TRUFFLERUBY
+
+    buffer = Buffer.new(write_reference_threshold: 1 << 40)
+    buffer.write("a" * 100)
+    data = "\0" * (1 << 30)
+
+    limits = Process.getrlimit(:AS)
+    vm_size = File.read("/proc/self/status")[/VmSize:\s+(\d+)/, 1].to_i * 1024
+    begin
+      Process.setrlimit(:AS, [vm_size + (1 << 29), limits.last].min, limits.last)
+      expect { buffer.write(data) }.to raise_error(NoMemoryError)
+    ensure
+      Process.setrlimit(:AS, *limits)
+    end
+
+    buffer.size.should == 100
+    buffer.write("c" * 100)
+    buffer.read(100).should == "a" * 100
+    Buffer.new.write("b" * 100)
+    buffer.read.should == "c" * 100
+  end
+
+  it "stays usable after the page pool fails to grow" do
+    skip "requires procfs" unless File.readable?("/proc/self/status")
+    skip "allocates memory through the VM" if IS_TRUFFLERUBY
+    skip "valgrind needs memory in the child process" if ENV["RUBY_MEMCHECK_RUNNING"]
+
+    # A fresh process has little free heap memory, so the allocation of new pages fails.
+    script = <<~'RUBY'
+      require "msgpack"
+      buffers = Array.new(1024) { MessagePack::Buffer.new }
+      page = "a" * 4096
+      limits = Process.getrlimit(:AS)
+      vm_size = File.read("/proc/self/status")[/VmSize:\s+(\d+)/, 1].to_i * 1024
+      Process.setrlimit(:AS, [vm_size + 96 * 1024, limits.last].min, limits.last)
+      failed = buffers.find do |buffer|
+        begin
+          buffer.write(page)
+          false
+        rescue NoMemoryError
+          true
+        end
+      end
+      Process.setrlimit(:AS, *limits)
+      if failed
+        failed.write(page)
+        print failed.read == page
+      else
+        print "no failure"
+      end
+    RUBY
+    lib = File.expand_path("../../lib", __dir__)
+    output = IO.popen([RbConfig.ruby, "-I", lib, "-e", script], &:read)
+    skip "the page pool never failed to grow" if output == "no failure"
+    output.should == "true"
   end
 
   it "keeps an rmem page alive while a later chunk still points into it" do

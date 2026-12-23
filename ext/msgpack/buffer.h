@@ -87,11 +87,14 @@ struct msgpack_buffer_t {
 
     msgpack_buffer_chunk_t tail;
     msgpack_buffer_chunk_t* head;
+    msgpack_buffer_chunk_t* before_tail;  /* valid only if head != &tail */
     msgpack_buffer_chunk_t* free_list;
 
     char* rmem_last;
     char* rmem_end;
     void** rmem_owner;
+
+    bool has_mapped_string;  /* stays true until the buffer gets empty */
 
     VALUE io;
     VALUE io_buffer;
@@ -276,9 +279,12 @@ static inline size_t msgpack_buffer_append_string(msgpack_buffer_t* b, VALUE str
 static inline size_t msgpack_buffer_append_string_reference(msgpack_buffer_t* b, VALUE string)
 {
     size_t length = RSTRING_LEN(string);
-    if (length > 0) {
-        _msgpack_buffer_append_long_string(b, string);
+    /* Strings this short are never read back by reference, so a chunk per
+     * piece would only cost memory and make chunk lists grow. */
+    if (length < MSGPACK_BUFFER_STRING_READ_REFERENCE_MINIMUM) {
+        return msgpack_buffer_append_string(b, string);
     }
+    _msgpack_buffer_append_long_string(b, string);
     return length;
 }
 
@@ -302,7 +308,13 @@ static inline size_t msgpack_buffer_top_readable_size(const msgpack_buffer_t* b)
     return b->head->last - b->read_buffer;
 }
 
-size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b);
+/* stops walking the chunks once it has found `enough` bytes */
+size_t msgpack_buffer_readable_size_until(const msgpack_buffer_t* b, size_t enough);
+
+static inline size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b)
+{
+    return msgpack_buffer_readable_size_until(b, SIZE_MAX);
+}
 
 bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b);
 
@@ -364,7 +376,7 @@ size_t msgpack_buffer_read_nonblock(msgpack_buffer_t* b, char* buffer, size_t le
 static inline bool msgpack_buffer_ensure_readable(msgpack_buffer_t* b, size_t require)
 {
     if(msgpack_buffer_top_readable_size(b) < require) {
-        size_t sz = msgpack_buffer_all_readable_size(b);
+        size_t sz = msgpack_buffer_readable_size_until(b, require);
         if(sz < require) {
             if(b->io == Qnil) {
                 return false;
@@ -454,7 +466,7 @@ static inline VALUE msgpack_buffer_read_top_as_string(msgpack_buffer_t* b, size_
             b->head->mapped_string != NO_MAPPED_STRING &&
             length >= b->read_reference_threshold) {
         VALUE result = _msgpack_buffer_refer_head_mapped_string(b, length);
-        if (utf8) ENCODING_SET(result, msgpack_rb_encindex_utf8);
+        if (utf8) rb_enc_associate_index(result, msgpack_rb_encindex_utf8);
         _msgpack_buffer_consumed(b, length);
         return result;
     }
@@ -516,6 +528,8 @@ static inline VALUE msgpack_buffer_read_top_as_symbol(msgpack_buffer_t* b, size_
 // As such, binary search into a sorted array gives a good tradeoff between compactness and
 // performance.
 #define MSGPACK_KEY_CACHE_CAPACITY 63
+// Entries live as long as the unpacker, so long keys would hold a lot of memory.
+#define MSGPACK_KEY_CACHE_MAX_ENTRY_LENGTH 55
 
 typedef struct msgpack_key_cache_t msgpack_key_cache_t;
 struct msgpack_key_cache_t {
@@ -526,10 +540,13 @@ struct msgpack_key_cache_t {
 static inline VALUE build_interned_string(const char *str, const long length)
 {
 # ifdef HAVE_RB_ENC_INTERNED_STR
+    if (RB_ENC_INTERNED_STR_NULL_CHECK && length == 0) {
+        str = "";
+    }
     return rb_enc_interned_str(str, length, rb_utf8_encoding());
 # else
-    VALUE rstring = rb_utf8_str_new(str, length);
-    return rb_funcall(rb_str_freeze(rstring), s_uminus, 0);
+    // Ruby 2.5 doesn't deduplicate strings that are already frozen.
+    return rb_funcall(rb_utf8_str_new(str, length), s_uminus, 0);
 # endif
 }
 
@@ -557,6 +574,10 @@ static inline int rstring_cache_cmp(const char *str, const long length, VALUE rs
 
 static VALUE rstring_cache_fetch(msgpack_key_cache_t *cache, const char *str, const long length)
 {
+    if (RB_UNLIKELY(length > MSGPACK_KEY_CACHE_MAX_ENTRY_LENGTH)) {
+        return build_interned_string(str, length);
+    }
+
     int low = 0;
     int high = cache->length - 1;
     int mid = 0;
@@ -590,6 +611,10 @@ static VALUE rstring_cache_fetch(msgpack_key_cache_t *cache, const char *str, co
 
 static VALUE rsymbol_cache_fetch(msgpack_key_cache_t *cache, const char *str, const long length)
 {
+    if (RB_UNLIKELY(length > MSGPACK_KEY_CACHE_MAX_ENTRY_LENGTH)) {
+        return build_symbol(str, length);
+    }
+
     int low = 0;
     int high = cache->length - 1;
     int mid = 0;

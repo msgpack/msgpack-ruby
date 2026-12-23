@@ -20,7 +20,7 @@ module MessagePack
     #
     # * *:symbolize_keys* deserialize keys of Hash objects as Symbol instead of String
     # * *:freeze* freeze the deserialized objects. Can allow string deduplication and some allocation elision.
-    # * *:key_cache* Enable caching of map keys, this can improve performance significantly if the same map keys are frequently encountered, but also degrade performance if that's not the case.
+    # * *:key_cache* Enable caching of map keys, this can improve performance significantly if the same map keys are frequently encountered, but also degrade performance if that's not the case. Keys longer than 55 bytes are not cached.
     # * *:allow_unknown_ext* allow to deserialize ext type object with unknown type id as ExtensionValue instance. Otherwise (by default), unpacker throws UnknownExtTypeError.
     #
     # See also Buffer#initialize for other options.
@@ -80,6 +80,8 @@ module MessagePack
     # left in the internal buffer.
     #
     # If there're not enough data to deserialize one object, this method raises EOFError.
+    # Feed more data and call the same method again to resume, or call _reset_ to discard
+    # the incomplete object.
     # If data format is invalid, this method raises MessagePack::MalformedFormatError.
     # If the object nests too deeply, this method raises MessagePack::StackError.
     #

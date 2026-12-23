@@ -134,6 +134,20 @@ describe MessagePack::Packer do
     packer.to_s.should == "\x81"
   end
 
+  it 'write_*_header rejects negative sizes' do
+    expect { packer.write_array_header(-1) }.to raise_error(RangeError)
+    expect { packer.write_map_header(-1) }.to raise_error(RangeError)
+    expect { packer.write_bin_header(-1) }.to raise_error(RangeError)
+    packer.to_s.should == ""
+  end
+
+  it 'write_*_header rejects sizes over 32 bits' do
+    expect { packer.write_array_header(2**32) }.to raise_error(RangeError)
+    expect { packer.write_map_header(2**32) }.to raise_error(RangeError)
+    expect { packer.write_bin_header(2**32) }.to raise_error(RangeError)
+    packer.to_s.should == ""
+  end
+
   it 'write_bin_header 0' do
     packer.write_bin_header(0)
     packer.to_s.should == "\xC4\x00"
@@ -167,6 +181,29 @@ describe MessagePack::Packer do
   it 'write_bin' do
     packer.write_bin("hello")
     packer.to_s.should == "\xC4\x05hello"
+  end
+
+  it 'write_bin writes the bytes of a string in any encoding' do
+    str = "\u00e9"
+    packer.write_bin(str)
+    packer.write_bin("ab".encode(Encoding::UTF_16LE))
+    packer.write_bin("\xFF".dup.force_encoding(Encoding::UTF_8))
+    packer.to_s.should == "\xC4\x02\xC3\xA9\xC4\x04a\x00b\x00\xC4\x01\xFF".b
+    str.encoding.should == Encoding::UTF_8
+  end
+
+  it 'write_bin writes the bytes of a long string in another encoding' do
+    str = "\u00e9" * 512
+    packer = MessagePack::Packer.new(write_reference_threshold: 256)
+    packer.write_bin(str)
+    str.replace("x")
+    packer.to_s.should == "\xC5\x04\x00".b + ("\u00e9" * 512).b
+  end
+
+  it 'write_bin writes a raw header in compatibility mode' do
+    packer = MessagePack::Packer.new(compatibility_mode: true)
+    packer.write_bin("\u00e9")
+    packer.to_s.should == "\xA2\xC3\xA9".b
   end
 
   describe '#write_float32' do
@@ -721,6 +758,22 @@ describe MessagePack::Packer do
       MessagePack::ExtensionValue.new(-1, "a"*65538).to_msgpack.should ==
         [0xc9, 65538, -1].pack('CNC') + "a"*65538
     end
+
+    it "rejects a payload too long for the ext 32 format" do
+      skip "a String can't be that long" if IS_JRUBY || IS_TRUFFLERUBY || [0].pack("l!").bytesize < 8
+
+      begin
+        payload = "\0" * 0x1_0000_0000
+      rescue NoMemoryError
+        skip "not enough memory for a 4 GiB String"
+      end
+
+      expect { packer.write_ext(1, payload) }.to raise_error(ArgumentError, /too long to pack/)
+      expect(packer.to_s).to eq("")
+
+      packer.write_ext(1, payload.byteslice(1, 0xffff_ffff))
+      expect(packer.buffer.read(6)).to eq([0xc9, 0xffff_ffff, 1].pack('CNC'))
+    end
   end
 
   it "doesn't allow #dup or #clone" do
@@ -765,6 +818,101 @@ describe MessagePack::Packer do
     packer.write(top_hash)
     packer.write(top_hash)
     packer.full_pack
+  end
+
+  # Runs GC on every allocation and allocates strings of these sizes, so that
+  # strings collected too early have their memory reused before they are read.
+  def collect_and_reuse_strings(*sizes)
+    stress = GC.stress
+    GC.stress = true
+    sizes.each { |size| 10.times { "z" * size } }
+  ensure
+    GC.stress = stress
+  end
+
+  it "keeps long strings written before a recursive extension type" do
+    type = Class.new
+    factory = MessagePack::Factory.new
+    factory.register_type(
+      0x01,
+      type,
+      packer: ->(_, packer) do
+        packer.write(1)
+        collect_and_reuse_strings(10_000)
+      end,
+      recursive: true
+    )
+
+    expected = 3.times.map { |i| MessagePack.pack(i.to_s * 10_000) }.join + "\xd4\x01\x01".b
+    3.times do
+      packer = factory.packer(write_reference_threshold: 256)
+      3.times { |i| packer.write(i.to_s * 10_000) }
+      packer.write(type.new)
+      packer.to_s.should == expected
+    end
+  end
+
+  it "keeps long strings written before nested recursive extension types" do
+    outer = Class.new
+    inner = Class.new
+    collect = false
+    factory = MessagePack::Factory.new
+    factory.register_type(
+      0x01,
+      outer,
+      packer: ->(_, packer) do
+        3.times { |i| packer.write(i.to_s * 600_000) }
+        packer.write(inner.new)
+      end,
+      recursive: true
+    )
+    factory.register_type(
+      0x02,
+      inner,
+      packer: ->(_, packer) do
+        collect_and_reuse_strings(600_000, 10_000) if collect
+        packer.write(1)
+      end,
+      recursive: true
+    )
+
+    pack = lambda do
+      packer = factory.packer(write_reference_threshold: 256)
+      3.times { |i| packer.write(i.to_s * 10_000) }
+      packer.write(outer.new)
+      packer.to_s
+    end
+
+    expected = pack.call
+    collect = true
+    3.times { pack.call.should == expected }
+  end
+
+  it "keeps long strings written before a recursive extension type suspended in a Fiber" do
+    skip "Fibers can't yield across rb_protect before Ruby 3.1" if RUBY_VERSION < "3.1"
+
+    type = Class.new
+    factory = MessagePack::Factory.new
+    factory.register_type(
+      0x01,
+      type,
+      packer: ->(_, packer) do
+        Fiber.yield
+        packer.write(1)
+      end,
+      recursive: true
+    )
+
+    expected = 3.times.map { |i| MessagePack.pack(i.to_s * 10_000) }.join + "\xd4\x01\x01".b
+    3.times do
+      packer = factory.packer(write_reference_threshold: 256)
+      3.times { |i| packer.write(i.to_s * 10_000) }
+      fiber = Fiber.new { packer.write(type.new) }
+      fiber.resume
+      collect_and_reuse_strings(10_000)
+      fiber.resume
+      packer.to_s.should == expected
+    end
   end
 
   it "doesn't crash when recursive packer throw" do

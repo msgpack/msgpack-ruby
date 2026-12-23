@@ -62,15 +62,15 @@ void* _msgpack_rmem_alloc2(msgpack_rmem_t* pm)
         pm->array_end = array + capacity;
     }
 
-    /* allocate new chunk */
-    c = pm->array_last++;
+    /* xmalloc may raise or trigger GC, so don't touch the pool until it returns */
+    char* pages = xmalloc(MSGPACK_RMEM_PAGE_SIZE * 32);
 
     /* move head to array */
+    c = pm->array_last++;
     *c = pm->head;
 
-    pm->head.pages = NULL; /* make sure we don't point to another chunk's pages in case xmalloc triggers GC */
+    pm->head.pages = pages;
     pm->head.mask = 0xffffffff & (~1);  /* "& (~1)" means first chunk is already allocated */
-    pm->head.pages = xmalloc(MSGPACK_RMEM_PAGE_SIZE * 32);
 
     return pm->head.pages;
 }

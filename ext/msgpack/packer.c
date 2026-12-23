@@ -104,6 +104,11 @@ VALUE msgpack_packer_try_calling_proc(VALUE value)
     return rb_proc_call_with_block(args->proc, 2, args->args, Qnil);
 }
 
+static VALUE msgpack_packer_buffer_to_string(VALUE buffer)
+{
+    return msgpack_buffer_all_as_string((msgpack_buffer_t*)buffer);
+}
+
 bool msgpack_packer_try_write_with_ext_type_lookup(msgpack_packer_t* pk, VALUE v)
 {
     int ext_type, ext_flags;
@@ -124,19 +129,21 @@ bool msgpack_packer_try_write_with_ext_type_lookup(msgpack_packer_t* pk, VALUE v
         msgpack_call_proc_args_t args = { proc, { v, pk->to_msgpack_arg } };
         rb_protect(msgpack_packer_try_calling_proc, (VALUE)&args, &exception_occured);
 
-        if (exception_occured) {
-            msgpack_buffer_destroy(PACKER_BUFFER_(pk));
-            pk->buffer = parent_buffer;
-            rb_jump_tag(exception_occured); // re-raise the exception
-        } else {
-            VALUE payload = msgpack_buffer_all_as_string(PACKER_BUFFER_(pk));
-            StringValue(payload);
-            msgpack_buffer_destroy(PACKER_BUFFER_(pk));
-            pk->buffer = parent_buffer;
-            msgpack_packer_write_ext(pk, ext_type, payload);
+        VALUE payload = Qnil;
+        if(!exception_occured) {
+            payload = rb_protect(msgpack_packer_buffer_to_string, (VALUE)PACKER_BUFFER_(pk), &exception_occured);
         }
 
+        msgpack_buffer_destroy(PACKER_BUFFER_(pk));
+        pk->buffer = parent_buffer;
+        MessagePack_Buffer_release(held_buffer);
         RB_GC_GUARD(held_buffer);
+
+        if(exception_occured) {
+            rb_jump_tag(exception_occured); // re-raise the exception
+        }
+        msgpack_packer_write_ext(pk, ext_type, payload);
+        RB_GC_GUARD(payload);
     } else {
         VALUE payload = rb_proc_call_with_block(proc, 1, &v, Qnil);
         StringValue(payload);

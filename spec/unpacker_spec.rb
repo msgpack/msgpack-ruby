@@ -257,6 +257,18 @@ describe MessagePack::Unpacker do
     }.should_not raise_error
   end
 
+  it 'read resumes after EOFError once more data is fed' do
+    objects = []
+    [1, { "a" => [2, "b" * 40] }, 3].to_msgpack.each_char do |byte|
+      unpacker.feed(byte)
+      begin
+        objects << unpacker.read
+      rescue EOFError
+      end
+    end
+    objects.should == [[1, { "a" => [2, "b" * 40] }, 3]]
+  end
+
   it 'read raises invalid byte error' do
     unpacker.feed("\xc1")
     lambda {
@@ -705,6 +717,33 @@ describe MessagePack::Unpacker do
       MessagePack.unpack(MessagePack.pack(string)).encoding.should == string.encoding
     end
 
+    it 'detects invalid UTF-8 even if the input was scanned before' do
+      invalid = "\xFF".b * 300
+      packed = MessagePack.pack(invalid.dup.force_encoding(Encoding::UTF_8))
+      packed.valid_encoding?.should == true
+
+      string = MessagePack.unpack(packed)
+      string.b.should == invalid
+      string.valid_encoding?.should == false
+    end
+
+    it 'detects invalid UTF-8 even if the input was scanned before and split after the header' do
+      invalid = "\xFF".b * 300
+      packed = MessagePack.pack(invalid.dup.force_encoding(Encoding::UTF_8))
+      header = packed.byteslice(0, 3)
+      body = packed.byteslice(3, 300)
+      body.valid_encoding?.should == true
+
+      unpacker = described_class.new
+      unpacker.feed(header)
+      expect { unpacker.read }.to raise_error(EOFError)
+      unpacker.feed(body)
+
+      string = unpacker.read
+      string.b.should == invalid
+      string.valid_encoding?.should == false
+    end
+
     it 'returns correct size for array16 (issue #127)' do
       unpacker.feed("\xdc\x00\x01\x01")
       unpacker.read_array_header.should == 1
@@ -713,6 +752,25 @@ describe MessagePack::Unpacker do
     it 'returns correct size for map16 (issue #127)' do
       unpacker.feed("\xde\x00\x02\x01\x02\x03\x04")
       unpacker.read_map_header.should == 2
+    end
+
+    it 'unpacks arrays and maps with more than 32767 elements' do
+      array = Array.new(40_000) { |i| i }
+      map = array.map { |i| [i, nil] }.to_h
+
+      MessagePack.unpack(MessagePack.pack(array)).should == array
+      MessagePack.unpack(MessagePack.pack(map)).should == map
+    end
+
+    it 'unpacks nested arrays and maps fed one byte at a time' do
+      value = 12.times.inject(Array.new(300, 1)) do |inner, i|
+        [Array.new(i, i), { 'inner' => inner, 'i' => i }, i]
+      end
+      data = MessagePack.pack(value)
+
+      objects = []
+      data.each_char { |byte| unpacker.feed_each(byte) { |object| objects << object } }
+      objects.should == [value]
     end
   end
 

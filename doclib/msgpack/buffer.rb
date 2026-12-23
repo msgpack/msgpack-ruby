@@ -73,15 +73,16 @@ module MessagePack
     # If the size of the buffer is less than _n_, it reads all of data in the buffer.
     #
     # If _n_ is 0, it does nothing and returns an empty string.
+    # If _n_ is nil, it reads all of data in the buffer, like IO#read.
     # If the optional _buffer_ argument is given, the content of the string will be replaced with the consumed data.
     #
     # @overload read
     #
     # @overload read(n)
-    #   @param n [Integer] bytes to read
+    #   @param n [Integer, nil] bytes to read
     #
     # @overload read(n, buffer)
-    #   @param n [Integer] bytes to read
+    #   @param n [Integer, nil] bytes to read
     #   @param buffer [String] buffer to read into
     #
     # @return [String]

@@ -18,12 +18,6 @@
 
 #include "packer_ext_registry.h"
 
-void msgpack_packer_ext_registry_init(VALUE owner, msgpack_packer_ext_registry_t* pkrg)
-{
-    RB_OBJ_WRITE(owner, &pkrg->hash, Qnil);
-    RB_OBJ_WRITE(owner, &pkrg->cache, Qnil);
-}
-
 void msgpack_packer_ext_registry_mark(msgpack_packer_ext_registry_t* pkrg)
 {
     rb_gc_mark(pkrg->hash);
@@ -40,7 +34,7 @@ void msgpack_packer_ext_registry_borrow(VALUE owner, msgpack_packer_ext_registry
             RB_OBJ_WRITE(owner, &dst->cache, src->cache);
         } else {
             RB_OBJ_WRITE(owner, &dst->hash, rb_hash_dup(src->hash));
-            RB_OBJ_WRITE(owner, &dst->cache, NIL_P(src->cache) ? Qnil : rb_hash_dup(src->cache));
+            RB_OBJ_WRITE(owner, &dst->cache, RTEST(src->cache) ? rb_hash_dup(src->cache) : Qnil);
         }
     } else {
         RB_OBJ_WRITE(owner, &dst->hash, Qnil);
@@ -51,18 +45,18 @@ void msgpack_packer_ext_registry_borrow(VALUE owner, msgpack_packer_ext_registry
 void msgpack_packer_ext_registry_dup(VALUE owner, msgpack_packer_ext_registry_t* src,
         msgpack_packer_ext_registry_t* dst)
 {
-    RB_OBJ_WRITE(owner, &dst->hash, NIL_P(src->hash) ? Qnil : rb_hash_dup(src->hash));
-    RB_OBJ_WRITE(owner, &dst->cache, NIL_P(src->cache) ? Qnil : rb_hash_dup(src->cache));
+    RB_OBJ_WRITE(owner, &dst->hash, RTEST(src->hash) ? rb_hash_dup(src->hash) : Qnil);
+    RB_OBJ_WRITE(owner, &dst->cache, RTEST(src->cache) ? rb_hash_dup(src->cache) : Qnil);
 }
 
 void msgpack_packer_ext_registry_put(VALUE owner, msgpack_packer_ext_registry_t* pkrg,
         VALUE ext_module, int ext_type, int flags, VALUE proc)
 {
-    if(NIL_P(pkrg->hash)) {
+    if(!RTEST(pkrg->hash)) {
         RB_OBJ_WRITE(owner, &pkrg->hash, rb_hash_new());
     }
 
-    if(NIL_P(pkrg->cache)) {
+    if(!RTEST(pkrg->cache)) {
         RB_OBJ_WRITE(owner, &pkrg->cache, rb_hash_new());
     } else {
         /* clear lookup cache not to miss added type */
