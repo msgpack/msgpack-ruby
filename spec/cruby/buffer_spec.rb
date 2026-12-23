@@ -733,6 +733,38 @@ describe Buffer do
     output.should == "true"
   end
 
+  it "doesn't use freed pages when GC runs while the page pool grows" do
+    skip "allocates memory through the VM" if IS_TRUFFLERUBY
+
+    # The last 32 pages are kept because they are not in the array of the pool yet.
+    # With other pages, the result depends on the order in which GC frees buffers.
+    script = <<~'RUBY'
+      require "msgpack"
+      data = ->(i) { i.to_s.rjust(6, "0") * 600 }
+      write = ->(i) { MessagePack::Buffer.new.tap { |buffer| buffer.write(data.call(i)) } }
+
+      GC.disable
+      kept = []
+      dropped = []
+      288.times { |i| (i < 256 ? dropped : kept) << write.call(i) }
+      last = MessagePack::Buffer.new
+      last_data = data.call(288)
+      dropped.clear
+
+      GC.enable
+      GC.stress = true
+      last.write(last_data)
+      GC.stress = false
+
+      kept << last
+      kept.concat((289...600).map(&write))
+      exit kept.each_with_index.all? { |buffer, i| buffer.to_s == data.call(i + 256) }
+    RUBY
+    lib = File.expand_path("../../lib", __dir__)
+    # IO.popen can hang here on Ruby 3.0 after an earlier spec raised NoMemoryError.
+    system(RbConfig.ruby, "-I", lib, "-e", script).should == true
+  end
+
   it "keeps an rmem page alive while a later chunk still points into it" do
     threshold = 1024
     long = 'L' * (threshold * 2)

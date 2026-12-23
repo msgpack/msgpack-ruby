@@ -54,9 +54,14 @@ void* _msgpack_rmem_alloc2(msgpack_rmem_t* pm)
 
     if(c == pm->array_end) {
         size_t capacity = c - pm->array_first;
-        size_t length = last - pm->array_first;
         capacity = (capacity == 0) ? 8 : capacity * 2;
-        msgpack_rmem_chunk_t* array = xrealloc(pm->array_first, capacity * sizeof(msgpack_rmem_chunk_t));
+        msgpack_rmem_chunk_t* array = xmalloc(capacity * sizeof(msgpack_rmem_chunk_t));
+        /* xmalloc may trigger GC, which removes chunks from the array */
+        size_t length = pm->array_last - pm->array_first;
+        if(length > 0) {
+            memcpy(array, pm->array_first, length * sizeof(msgpack_rmem_chunk_t));
+            xfree(pm->array_first);
+        }
         pm->array_first = array;
         pm->array_last = array + length;
         pm->array_end = array + capacity;
