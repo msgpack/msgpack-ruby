@@ -88,7 +88,7 @@ static inline int16_t initial_buffer_size(msgpack_unpacker_t* uk, long count, si
         claimed += uk->stack.data[i].count - 1;
     }
 
-    size_t readable = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), claimed + count * bytes_per_element);
+    size_t readable = msgpack_buffer_all_readable_size(UNPACKER_BUFFER_(uk));
     size_t available = readable > claimed ? (readable - claimed) / bytes_per_element : 0;
     return ((size_t)count > available) ? (int16_t)available : (int16_t)count;
 }
@@ -353,7 +353,7 @@ static int read_raw_body_cont(msgpack_unpacker_t* uk)
     size_t length = uk->reading_raw_remaining;
 
     if(uk->reading_raw == Qnil) {
-        size_t buffered_size = msgpack_buffer_readable_size_until(UNPACKER_BUFFER_(uk), length);
+        size_t buffered_size = msgpack_buffer_all_readable_size(UNPACKER_BUFFER_(uk));
         uk->reading_raw = rb_str_buf_new(length > buffered_size ? buffered_size : length);
     }
 

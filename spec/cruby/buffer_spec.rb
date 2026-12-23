@@ -616,6 +616,17 @@ describe Buffer do
     buffer.to_a.should == ["b" + "c" * 1000]
   end
 
+  it "counts the unread bytes of all chunks" do
+    buffer = Buffer.new
+    random = Random.new(42)
+
+    500.times do
+      buffer.write("a" * random.rand(10_000))
+      buffer.skip(random.rand(10_000))
+      buffer.size.should == buffer.to_a.map(&:bytesize).inject(0, :+)
+    end
+  end
+
   it "rejects lengths that are not non-negative integers" do
     buffer = Buffer.new
     buffer << "abc"

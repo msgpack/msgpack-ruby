@@ -527,7 +527,7 @@ static VALUE Buffer_read(int argc, VALUE* argv, VALUE self)
     }
 
     if(!msgpack_buffer_has_io(b) && out == Qnil &&
-            msgpack_buffer_readable_size_until(b, n + 1) <= n) {
+            msgpack_buffer_all_readable_size(b) <= n) {
         /* same as to_s && clear; optimize */
         VALUE str = msgpack_buffer_all_as_string(b);
         msgpack_buffer_clear(b);

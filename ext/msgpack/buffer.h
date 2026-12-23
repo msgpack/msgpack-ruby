@@ -88,6 +88,7 @@ struct msgpack_buffer_t {
     msgpack_buffer_chunk_t tail;
     msgpack_buffer_chunk_t* head;
     msgpack_buffer_chunk_t* before_tail;  /* valid only if head != &tail */
+    size_t size_before_tail;  /* total size of the chunks before tail */
     msgpack_buffer_chunk_t* free_list;
 
     char* rmem_last;
@@ -298,12 +299,12 @@ static inline size_t msgpack_buffer_top_readable_size(const msgpack_buffer_t* b)
     return b->head->last - b->read_buffer;
 }
 
-/* stops walking the chunks once it has found `enough` bytes */
-size_t msgpack_buffer_readable_size_until(const msgpack_buffer_t* b, size_t enough);
-
 static inline size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b)
 {
-    return msgpack_buffer_readable_size_until(b, SIZE_MAX);
+    if(b->head == &b->tail) {
+        return msgpack_buffer_top_readable_size(b);
+    }
+    return b->size_before_tail - (b->read_buffer - b->head->first) + (b->tail.last - b->tail.first);
 }
 
 bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b);
@@ -355,7 +356,7 @@ size_t msgpack_buffer_read_nonblock(msgpack_buffer_t* b, char* buffer, size_t le
 static inline bool msgpack_buffer_ensure_readable(msgpack_buffer_t* b, size_t require)
 {
     if(msgpack_buffer_top_readable_size(b) < require) {
-        size_t sz = msgpack_buffer_readable_size_until(b, require);
+        size_t sz = msgpack_buffer_all_readable_size(b);
         if(sz < require) {
             if(b->io == Qnil) {
                 return false;

@@ -139,6 +139,10 @@ bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b)
         b->rmem_owner = NULL;
     }
 
+    if(b->head != &b->tail) {
+        b->size_before_tail -= b->head->last - b->head->first;
+    }
+
     _msgpack_buffer_chunk_destroy(b->head);
 
     if(b->head == &b->tail) {
@@ -236,18 +240,6 @@ size_t msgpack_buffer_read_nonblock(msgpack_buffer_t* b, char* buffer, size_t le
     }
 }
 
-size_t msgpack_buffer_readable_size_until(const msgpack_buffer_t* b, size_t enough)
-{
-    size_t sz = msgpack_buffer_top_readable_size(b);
-    const msgpack_buffer_chunk_t* c = b->head;
-
-    while(sz < enough && c != &b->tail) {
-        c = c->next;
-        sz += c->last - c->first;
-    }
-    return sz;
-}
-
 bool _msgpack_buffer_read_all2(msgpack_buffer_t* b, char* buffer, size_t length)
 {
     if(!msgpack_buffer_ensure_readable(b, length)) {
@@ -316,6 +308,8 @@ static inline void _msgpack_buffer_add_new_chunk(msgpack_buffer_t* b)
         before_tail->next = nc;
         nc->next = &b->tail;
     }
+
+    b->size_before_tail += b->tail.last - b->tail.first;
 
     /* nc owns the memory now. The caller may fail to allocate new memory for the
      * tail, and both would release the same memory if the tail kept pointing to it. */
