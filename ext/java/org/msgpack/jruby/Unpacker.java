@@ -33,6 +33,7 @@ public class Unpacker extends RubyObject {
   private transient IRubyObject data;
   private transient Decoder decoder;
   private final RubyClass underflowErrorClass;
+  private final RubyClass malformedFormatErrorClass;
   private boolean symbolizeKeys;
   private boolean freeze;
   private boolean allowUnknownExt;
@@ -45,6 +46,7 @@ public class Unpacker extends RubyObject {
     super(runtime, type);
     this.registry = registry;
     this.underflowErrorClass = runtime.getModule("MessagePack").getClass("UnderflowError");
+    this.malformedFormatErrorClass = runtime.getModule("MessagePack").getClass("MalformedFormatError");
   }
 
   static class UnpackerAllocator implements ObjectAllocator {
@@ -203,7 +205,12 @@ public class Unpacker extends RubyObject {
 
   @JRubyMethod(name = "full_unpack")
   public IRubyObject fullUnpack(ThreadContext ctx) {
-    return decoder.next();
+    IRubyObject object = decoder.next();
+    int extra = decoder.remaining();
+    if (extra > 0) {
+      throw ctx.runtime.newRaiseException(malformedFormatErrorClass, extra + " extra bytes after the deserialized object");
+    }
+    return object;
   }
 
   @JRubyMethod(name = "feed_each", required = 1)
