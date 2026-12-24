@@ -90,6 +90,12 @@ describe MessagePack do
     }.to raise_error(eof_error)
   end
 
+  it "raises when extra bytes follow the object" do
+    expect {
+      MessagePack.unpack([0x01, 0x02, 0x03].pack('C*'))
+    }.to raise_error(MessagePack::MalformedFormatError, "2 extra bytes after the deserialized object")
+  end
+
   it "bounds preallocation of nested array 32 headers" do
     padding = 64 * 1024 * 1024
     payload = ([0xdd, 0x7f, 0xff, 0xff, 0xff].pack('C*') * 120) + [0xc6, padding].pack('CN') + ("\x00" * padding)

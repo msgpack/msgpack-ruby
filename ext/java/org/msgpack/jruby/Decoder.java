@@ -124,6 +124,10 @@ public class Decoder implements Iterator<IRubyObject> {
     return buffer.position();
   }
 
+  public int remaining() {
+    return buffer.remaining();
+  }
+
   private IRubyObject consumeUnsignedLong() {
     long value = buffer.getLong();
     if (value < 0) {

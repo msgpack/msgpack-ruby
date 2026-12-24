@@ -383,7 +383,7 @@ static VALUE Unpacker_full_unpack(VALUE self)
     /* raise if extra bytes follow */
     size_t extra = msgpack_buffer_top_readable_size(UNPACKER_BUFFER_(uk));
     if(extra > 0) {
-        rb_raise(eMalformedFormatError, "%zd extra bytes after the deserialized object", extra);
+        rb_raise(eMalformedFormatError, "%lu extra bytes after the deserialized object", (unsigned long)extra);
     }
 
     return msgpack_unpacker_get_last_object(uk);
