@@ -258,6 +258,128 @@ describe MessagePack::Packer do
     expect(io.string).to eq MessagePack.pack(1)
   end
 
+  describe 'when a value inside a container cannot be packed' do
+    let(:too_big) { 1 << 64 }
+
+    it 'drops the unfinished array' do
+      packer.write("before")
+      expect { packer.write([1, [2, too_big]]) }.to raise_error(RangeError)
+      expect { packer.write_array([1, too_big]) }.to raise_error(RangeError)
+      packer.write("after")
+
+      packer.to_s.should == "before".to_msgpack + "after".to_msgpack
+    end
+
+    it 'drops the unfinished hash' do
+      packer.write("before")
+      expect { packer.write({ "a" => 1, "b" => { "c" => too_big } }) }.to raise_error(RangeError)
+      expect { packer.write_hash({ "a" => too_big }) }.to raise_error(RangeError)
+      packer.write("after")
+
+      packer.to_s.should == "before".to_msgpack + "after".to_msgpack
+    end
+
+    it 'drops long strings of the unfinished array' do
+      long = "a" * 600_000
+      packer.write(long)
+      expect { packer.write([long, "b" * 5_000, long, too_big]) }.to raise_error(RangeError)
+      packer.write("after")
+
+      packer.to_s.should == long.to_msgpack + "after".to_msgpack
+      packer.buffer.read.should == long.to_msgpack + "after".to_msgpack
+    end
+
+    it 'keeps a header written by the caller' do
+      packer.write_array_header(2)
+      expect { packer.write([1, too_big]) }.to raise_error(RangeError)
+      packer.write(1).write(2)
+
+      packer.to_s.should == [1, 2].to_msgpack
+    end
+
+    it 'keeps the outer value when to_msgpack rescues the error' do
+      value = Object.new
+      def value.to_msgpack(packer)
+        packer.write_array_header(2)
+        packer.write(1)
+        begin
+          packer.write([2, 1 << 64])
+        rescue RangeError
+          packer.write("skipped")
+        end
+      end
+      packer.write(value)
+
+      packer.to_s.should == [1, "skipped"].to_msgpack
+    end
+
+    it 'drops what a failing to_msgpack wrote' do
+      value = Object.new
+      def value.to_msgpack(packer)
+        packer.write_array_header(2)
+        packer.write(1)
+        raise ArgumentError
+      end
+      expect { packer.write(value) }.to raise_error(ArgumentError)
+      packer.write("after")
+
+      packer.to_s.should == "after".to_msgpack
+    end
+
+    it 'keeps earlier values that share a memory page with the unfinished array' do
+      long = "a" * 600_000
+      packer.write(long).write("before")
+      expect { packer.write([long, 1, long, too_big]) }.to raise_error(RangeError)
+      others = Array.new(3) { MessagePack::Packer.new.write("x" * 4_000) }
+      packer.write("after")
+
+      packer.to_s.should == long.to_msgpack + "before".to_msgpack + "after".to_msgpack
+      others.size.should == 3
+    end
+
+    it 'drops the unfinished array when only earlier values were flushed to io' do
+      io = StringIO.new
+      packer = MessagePack::Packer.new(io)
+      packer.write("a" * 5_000)
+      expect { packer.write([1, too_big]) }.to raise_error(RangeError)
+      packer.write("after").flush
+
+      io.string.should == ("a" * 5_000).to_msgpack + "after".to_msgpack
+    end
+  end
+
+  it 'drops the header of a value when io raises' do
+    io_class = Class.new(StringIO) do
+      attr_accessor :broken
+
+      def write(*)
+        raise IOError if broken
+        super
+      end
+    end
+    long = "a" * 5_000
+    writes = {
+      write: [long],
+      write_string: [long],
+      write_bin: [long],
+      write_symbol: [long.to_sym],
+      write_extension: [MessagePack::ExtensionValue.new(1, long)],
+    }
+    writes[:write_ext] = [1, long] unless IS_JRUBY
+
+    writes.each do |method, args|
+      io = io_class.new
+      packer = MessagePack::Packer.new(io)
+      packer.write("before")
+      io.broken = true
+      expect { packer.public_send(method, *args) }.to raise_error(IOError)
+      io.broken = false
+      packer.write("after").flush
+
+      io.string.should == "before".to_msgpack + "after".to_msgpack
+    end
+  end
+
   it 'to_msgpack returns String' do
     nil.to_msgpack.class.should == String
     true.to_msgpack.class.should == String

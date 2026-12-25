@@ -122,7 +122,16 @@ public class Packer extends RubyObject {
 
   @JRubyMethod(name = "write", alias = { "pack" })
   public IRubyObject write(ThreadContext ctx, IRubyObject obj) {
-    buffer.write(ctx, encoder.encode(obj, this));
+    int size = buffer.rawSize();
+    boolean completed = false;
+    try {
+      buffer.write(ctx, encoder.encode(obj, this));
+      completed = true;
+    } finally {
+      if (!completed) {
+        buffer.truncate(size);
+      }
+    }
     return this;
   }
 

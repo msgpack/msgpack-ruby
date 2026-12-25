@@ -73,11 +73,23 @@ public class Buffer extends RubyObject {
     }
   }
 
-  private int rawSize() {
+  int rawSize() {
     if (writeMode) {
       return buffer.position();
     } else {
       return buffer.limit() - buffer.position();
+    }
+  }
+
+  void truncate(int size) {
+    int excess = rawSize() - size;
+    if (excess <= 0) {
+      return;
+    }
+    if (writeMode) {
+      buffer.position(buffer.position() - excess);
+    } else {
+      buffer.limit(buffer.limit() - excess);
     }
   }
 

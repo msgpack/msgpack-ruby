@@ -104,6 +104,16 @@ struct msgpack_buffer_t {
     size_t write_reference_threshold;
     size_t read_reference_threshold;
     size_t io_buffer_size;
+
+    size_t added_chunks;
+    size_t removed_chunks;
+};
+
+typedef struct msgpack_buffer_position_t msgpack_buffer_position_t;
+struct msgpack_buffer_position_t {
+    size_t added_chunks;
+    size_t removed_chunks;
+    size_t tail_filled;
 };
 
 /*
@@ -307,6 +317,17 @@ static inline size_t msgpack_buffer_all_readable_size(const msgpack_buffer_t* b)
 }
 
 bool _msgpack_buffer_shift_chunk(msgpack_buffer_t* b);
+
+static inline msgpack_buffer_position_t msgpack_buffer_end_position(const msgpack_buffer_t* b)
+{
+    const char* start = (b->head == &b->tail) ? b->read_buffer : b->tail.first;
+    msgpack_buffer_position_t position = { b->added_chunks, b->removed_chunks, b->tail.last - start };
+    return position;
+}
+
+/* Drops everything written after the position. Does nothing if data was
+ * flushed or read in the meantime. */
+void msgpack_buffer_rollback(msgpack_buffer_t* b, msgpack_buffer_position_t position);
 
 static inline void _msgpack_buffer_consumed(msgpack_buffer_t* b, size_t length)
 {
