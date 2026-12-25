@@ -296,7 +296,7 @@ public class Unpacker extends RubyObject {
         }
       }
     }
-    return ctx.runtime.getNil();
+    throw ctx.runtime.newEOFError();
   }
 
   @JRubyMethod
@@ -312,7 +312,7 @@ public class Unpacker extends RubyObject {
         }
       }
     }
-    return ctx.runtime.getNil();
+    throw ctx.runtime.newEOFError();
   }
 
   @JRubyMethod(name = "stream")
