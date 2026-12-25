@@ -117,7 +117,7 @@ public class Decoder implements Iterator<IRubyObject> {
   }
 
   public void reset() {
-    buffer = null;
+    buffer = ByteBuffer.allocate(0);
   }
 
   public int offset() {

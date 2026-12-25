@@ -170,6 +170,11 @@ describe MessagePack::Unpacker do
     }.should raise_error(EOFError)
   end
 
+  it 'read_array_header and read_map_header raise EOFError before feeding' do
+    lambda { unpacker.read_array_header }.should raise_error(EOFError)
+    lambda { unpacker.read_map_header }.should raise_error(EOFError)
+  end
+
   let :sample_object do
     [1024, {["a","b"]=>["c","d"]}, ["e","f"], "d", 70000, 4.12, 1.5, 1.5, 1.5]
   end
@@ -241,6 +246,23 @@ describe MessagePack::Unpacker do
 
     unpacker.feed("\x01")
     unpacker.each.map {|x| x }.should == [1]
+  end
+
+  it 'has no more data after reset' do
+    unpacker.feed("\x01")
+    unpacker.reset
+
+    unpacker.each.to_a.should == []
+    lambda { unpacker.read }.should raise_error(EOFError)
+    lambda { unpacker.read_array_header }.should raise_error(EOFError)
+    lambda { unpacker.read_map_header }.should raise_error(EOFError)
+  end
+
+  it 'reset inside each stops the iteration' do
+    unpacker.feed("\x01\x02")
+    objects = []
+    unpacker.each { |object| objects << object; unpacker.reset }
+    objects.should == [1]
   end
 
   it 'frozen short strings' do
