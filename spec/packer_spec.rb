@@ -517,6 +517,21 @@ describe MessagePack::Packer do
       end
     end
 
+    context 'when it has no ext type but several super classes have' do
+      let(:value) { Class.new }
+      let(:inherited_value) { Class.new(value) }
+
+      it 'uses the ext type that was registered first' do
+        [[value, inherited_value], [inherited_value, value]].each do |first, second|
+          packer = MessagePack::Packer.new
+          packer.register_type(0x01, first) { 'first' }
+          packer.register_type(0x02, second) { 'second' }
+
+          expect(packer.pack(Class.new(inherited_value).new).to_s).to eq "\xC7\x05\x01first"
+        end
+      end
+    end
+
     context 'when it has no ext type but an included module has' do
       subject { packer.pack(Value.new).to_s }
 
