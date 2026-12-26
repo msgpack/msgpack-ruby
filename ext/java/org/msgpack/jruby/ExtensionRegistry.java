@@ -11,6 +11,7 @@ import org.jruby.runtime.builtin.IRubyObject;
 
 import java.util.Map;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 
 public class ExtensionRegistry {
   private final Map<RubyModule, ExtensionEntry> extensionsByModule;
@@ -22,7 +23,8 @@ public class ExtensionRegistry {
   }
 
   private ExtensionRegistry(Map<RubyModule, ExtensionEntry> extensionsByModule, ExtensionEntry[] extensionsByTypeId) {
-    this.extensionsByModule = new HashMap<RubyModule, ExtensionEntry>(extensionsByModule);
+    // The first registered ancestor of a class wins, so this map has to keep the order
+    this.extensionsByModule = new LinkedHashMap<RubyModule, ExtensionEntry>(extensionsByModule);
     this.extensionsByAncestor = new HashMap<RubyModule, ExtensionEntry>();
     this.extensionsByTypeId = extensionsByTypeId.clone();
   }
