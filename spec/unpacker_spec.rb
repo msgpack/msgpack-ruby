@@ -220,6 +220,17 @@ describe MessagePack::Unpacker do
     objects.should == [sample_object] * 4
   end
 
+  it 'feed keeps the data when the string is reused for the next read' do
+    io = StringIO.new([1, 2, 3].to_msgpack)
+    buffer = String.new
+
+    while io.read(2, buffer)
+      unpacker.feed(buffer)
+    end
+
+    unpacker.read.should == [1, 2, 3]
+  end
+
   it 'feed_each enumerator' do
     raw = sample_object.to_msgpack.to_s * 4
 
