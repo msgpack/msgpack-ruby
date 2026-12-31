@@ -77,6 +77,10 @@ module MessagePack
     # If it could not serialize the object, it raises
     # NoMethodError: undefined method `to_msgpack' for #<the_object>.
     #
+    # If it raises an error, what it wrote into the internal buffer is removed.
+    # If a part of the object was already flushed to io, nothing is removed, and
+    # the object stays unfinished in io.
+    #
     # @param obj [Object] object to serialize
     # @return [Packer] self
     #

@@ -85,12 +85,20 @@ public class Encoder {
   }
 
   public IRubyObject encode(IRubyObject object) {
-    appendObject(object);
-    return readRubyString();
+    return encode(object, null);
   }
 
   public IRubyObject encode(IRubyObject object, IRubyObject destination) {
-    appendObject(object, destination);
+    int start = buffer.position();
+    boolean completed = false;
+    try {
+      appendObject(object, destination);
+      completed = true;
+    } finally {
+      if (!completed) {
+        buffer.position(Math.min(start, buffer.position()));
+      }
+    }
     return readRubyString();
   }
 
