@@ -120,7 +120,7 @@ public class Encoder {
   }
 
   private void appendObject(IRubyObject object) {
-    appendObject(object, null);
+    appendObject(object, packer);
   }
 
   private void appendObject(IRubyObject object, IRubyObject destination) {
@@ -452,14 +452,6 @@ public class Encoder {
   }
 
   private void appendCustom(IRubyObject object, IRubyObject destination) {
-    if (destination == null) {
-      IRubyObject result = object.callMethod(runtime.getCurrentContext(), "to_msgpack");
-      ByteList bytes = result.asString().getByteList();
-      int length = bytes.length();
-      ensureRemainingCapacity(length);
-      buffer.put(bytes.unsafeBytes(), bytes.begin(), length);
-    } else {
-      object.callMethod(runtime.getCurrentContext(), "to_msgpack", destination);
-    }
+    object.callMethod(runtime.getCurrentContext(), "to_msgpack", destination);
   }
 }

@@ -315,6 +315,18 @@ describe MessagePack::Packer do
     CustomPack02.new.to_msgpack.should == [1,2].to_msgpack
   end
 
+  it 'gives the packer to a custom to_msgpack method inside an array or a hash' do
+    custom = Class.new do
+      def to_msgpack(pk)
+        pk.write_array_header(2).write(1).write(:a)
+      end
+    end.new
+    packer.register_type(0x01, Symbol) { |symbol| symbol.to_s }
+
+    packer.write([0, custom, { 2 => custom }, 3])
+    packer.to_s.should == "\x94\x00\x92\x01\xD4\x01a\x81\x02\x92\x01\xD4\x01a\x03"
+  end
+
   it 'calls custom to_msgpack method with io' do
     s01 = StringIO.new
     MessagePack.pack(CustomPack01.new, s01)
